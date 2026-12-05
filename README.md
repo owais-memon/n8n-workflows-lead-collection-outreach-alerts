@@ -1,11 +1,13 @@
-# n8n Workflows for Lead Data Collection, Automated Email Outreach, Follow-Ups & Real-Time Alerts
+# n8n Workflows for Lead Data Collection, AI Research & News Intelligence, Email Outreach, Follow-Ups, Alerts & Self-Healing Automation
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![n8n](https://img.shields.io/badge/n8n-v2.62.0-EA4B71.svg)]()
 [![JSON Validated](https://img.shields.io/badge/Workflow%20JSONs-28%2F28%20Valid-brightgreen.svg)]()
 [![Security Scanned](https://img.shields.io/badge/Secrets%20Audit-0%20Exposed%20Keys-blue.svg)]()
 
-A production-oriented suite of interconnected **n8n automation workflows**, **Apps Script Google Sheets initializers**, and **CRM schema templates** designed for B2B lead sourcing, multi-provider contact enrichment, social listening, news intelligence, human-in-the-loop cold outreach, credential quota routing, and self-healing workflow monitoring.
+A self-hosted suite of interconnected **n8n automation workflows**, **Apps Script Google Sheets initializers**, and **CRM schema templates** covering B2B lead data collection, multi-provider contact enrichment, daily AI news digests and Q&A bots, LinkedIn social monitoring and commenting, human-in-the-loop cold email sequences and follow-ups, reply/bounce classification, Telegram/WhatsApp alerts, chat-driven AI agent orchestration, dynamic API quota routing, and self-healing workflow retry alerts.
+
+> **Background & Project Scope:** Built independently on weekends as a personal R&D initiative while working as a Business Development Executive at Resonance Digital, designed to run on a self-hosted PC n8n instance with a custom domain. All workflows have been sanitized for public reference (no API keys, credentials, private emails, phone numbers, or live sheet IDs) and represent an independent personal engineering portfolio rather than official company software or production client data.
 
 ---
 
