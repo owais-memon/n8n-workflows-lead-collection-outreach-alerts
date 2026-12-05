@@ -1,4 +1,4 @@
-# Resonance BD — Production n8n Multi-Workflow Business Development Suite
+# n8n Workflows for Lead Data Collection, Automated Email Outreach, Follow-Ups & Real-Time Alerts
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![n8n](https://img.shields.io/badge/n8n-v2.62.0-EA4B71.svg)]()
