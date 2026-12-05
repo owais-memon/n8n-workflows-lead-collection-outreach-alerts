@@ -1,0 +1,3 @@
+Email,Person_ID,Reason,Added_At
+sample.bounced@example.com,p999,bounced,2026-06-10T08:00:00Z
+sample.optout@example.com,p998,opted_out,2026-06-12T09:00:00Z

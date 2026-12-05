@@ -1,0 +1,822 @@
+{
+  "name": "WF2 — Response Monitor (Resonance BD)",
+  "nodes": [
+    {
+      "id": "44444444-4444-4444-8444-444444444001",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        100,
+        40
+      ],
+      "parameters": {
+        "content": "## WF2 — Response Monitor\n\n**Schedule:** Every 4 hours, time-gated (11–20 IST Mon–Sat).\n\n**What it does:**\n- Reads Commented_Posts where Status=comment_sent and age < 14 days\n- For each, scrapes the post's comment thread via Phantombuster\n- Detects new author replies (text or emoji-only)\n- Runs Gemini sentiment + date extraction + follow-up draft in one combined call\n- Updates Commented_Posts with Their_Response_Text, Response_Sentiment, Follow_Up_Draft, Follow_Up_Send_Date\n- Appends inbound row to Touch_History\n\n**Before activating:**\n1. Replace `<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>` and `<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>`\n2. Set env vars: WF0_BASE_URL, PHANTOMBUSTER_AGENT_POST_COMMENTS, TELEGRAM_BOT_TOKEN, TELEGRAM_OPERATOR_CHAT_ID\n3. Attach Google Sheets credential\n4. Activate",
+        "width": 700,
+        "height": 320,
+        "color": 7
+      }
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444002",
+      "name": "Schedule · Every 4h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        140,
+        420
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 */4 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444003",
+      "name": "Read System_Status",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        380,
+        420
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "System_Status",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444004",
+      "name": "Time Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        620,
+        420
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const statusRows = $('Read System_Status').all().map(i => i.json);\nconst kill = statusRows.find(r => String(r.Status || '').toUpperCase() === 'STOP');\nif (kill) return [{ json: { should_proceed: false, reason: 'STOP' } }];\nconst now = new Date();\nconst istNow = new Date(now.getTime() + 5.5 * 3600000);\nconst h = istNow.getUTCHours();\nconst d = istNow.getUTCDay();\nif (d === 0) return [{ json: { should_proceed: false, reason: 'Sunday' } }];\nif (h < 11 || h >= 20) return [{ json: { should_proceed: false, reason: `Outside 11-20 IST (now=${h})` } }];\nreturn [{ json: { should_proceed: true } }];"
+      }
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444005",
+      "name": "Proceed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        860,
+        420
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "r1",
+              "leftValue": "={{ $json.should_proceed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444006",
+      "name": "Skipped",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        540
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444007",
+      "name": "Read Commented_Posts",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1100,
+        320
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Commented_Posts",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444008",
+      "name": "Filter Needs Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const rows = $input.all().map(i => i.json);\nconst now = Date.now();\nconst fourteenDays = 14 * 24 * 3600 * 1000;\nconst out = [];\nfor (const r of rows) {\n  if (String(r.Status || '') !== 'comment_sent') continue;\n  const ts = new Date(r.Comment_Timestamp).getTime();\n  if (!ts) continue;\n  if ((now - ts) > fourteenDays) continue;\n  out.push({ json: r });\n}\nif (out.length === 0) {\n  out.push({ json: { no_pending: true } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444009",
+      "name": "Per-Comment Loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1580,
+        320
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444010",
+      "name": "WF0 Claim · Comments",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1580,
+        560
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"phantombuster\",\n  \"estimated_units\": 1\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444011",
+      "name": "Phantombuster: Launch Comments Scrape",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1820,
+        560
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.phantombuster.com/api/v2/agents/launch",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Phantombuster-Key",
+              "value": "={{ $json.api_key }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"id\": \"{{ $env.PHANTOMBUSTER_AGENT_POST_COMMENTS }}\",\n  \"argument\": {\n    \"postUrl\": \"{{ $('Per-Comment Loop').first().json.Post_URL }}\"\n  }\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444012",
+      "name": "WF0 Commit · Launch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2060,
+        560
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Comments').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444013",
+      "name": "Wait Comments (60s)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2300,
+        560
+      ],
+      "parameters": {
+        "amount": 60,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444014",
+      "name": "WF0 Claim · Fetch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2540,
+        560
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"phantombuster\",\n  \"estimated_units\": 0\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444015",
+      "name": "Phantombuster: Fetch Comments",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2780,
+        560
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.phantombuster.com/api/v2/agents/fetch-output?id={{ $env.PHANTOMBUSTER_AGENT_POST_COMMENTS }}&mode=last",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Phantombuster-Key",
+              "value": "={{ $json.api_key }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444016",
+      "name": "WF0 Commit · Fetch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3020,
+        560
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Fetch').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444017",
+      "name": "Classify Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3260,
+        560
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const row = $('Per-Comment Loop').first().json;\nconst fetchResult = $('Phantombuster: Fetch Comments').first().json;\nlet comments = [];\nif (Array.isArray(fetchResult.results)) comments = fetchResult.results;\nelse if (Array.isArray(fetchResult.data)) comments = fetchResult.data;\nelse if (fetchResult.resultObject) {\n  try { comments = JSON.parse(fetchResult.resultObject); } catch(e) {}\n}\n\nconst authorUrl = String(row.Person_LinkedIn_URL || '').toLowerCase().replace(/\\/$/, '');\nconst myComment = String(row.Comment_Posted || '').trim();\nconst posted = new Date(row.Comment_Timestamp).getTime();\n\nconst replies = comments.filter(c => {\n  const aurl = String(c.authorProfileUrl || c.author_url || c.profileUrl || '').toLowerCase().replace(/\\/$/, '');\n  const cTime = new Date(c.timestamp || c.date || 0).getTime();\n  return aurl && aurl === authorUrl && cTime > posted;\n});\n\nconst now = Date.now();\nconst age = (now - posted) / (1000 * 3600 * 24);\n\nif (replies.length === 0) {\n  if (age > 14) {\n    return [{ json: { ...row, new_status: 'no_response', has_response: false } }];\n  }\n  return [{ json: { ...row, has_response: false, new_status: null } }];\n}\n\nconst latest = replies.sort((a, b) => new Date(b.timestamp || b.date || 0) - new Date(a.timestamp || a.date || 0))[0];\nconst text = String(latest.text || latest.content || '').trim();\nconst emojiOnlyRe = /^[\\s\\p{Emoji_Presentation}\\p{Emoji}\\u200D]+$/u;\nconst isEmojiOnly = text && emojiOnlyRe.test(text);\nconst status = isEmojiOnly ? 'emoji_responded' : 'responded';\n\nreturn [{ json: { ...row, has_response: true, new_status: status, their_response_text: text, response_timestamp: latest.timestamp || latest.date || new Date().toISOString() } }];"
+      }
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444018",
+      "name": "Has Text Response?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3500,
+        560
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "r2",
+              "leftValue": "={{ $json.new_status }}",
+              "rightValue": "responded",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444019",
+      "name": "WF0 Claim · Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3740,
+        460
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"gemini\",\n  \"estimated_units\": 1\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444020",
+      "name": "Gemini: Sentiment + Date + Followup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3980,
+        460
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={{ $json.api_key }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{\n    \"parts\": [{\n      \"text\": \"A LinkedIn lead replied to your comment. Analyse the reply and draft a follow-up DM.\\n\\nLEAD: {{ $('Classify Response').first().json.Person_Name }}, {{ $('Classify Response').first().json.Company }}\\nORIGINAL POST: {{ JSON.stringify($('Classify Response').first().json.Post_Summary) }}\\nYOUR COMMENT: {{ JSON.stringify($('Classify Response').first().json.Comment_Posted) }}\\nTHEIR REPLY: {{ JSON.stringify($('Classify Response').first().json.their_response_text) }}\\nTODAY: {{ new Date().toISOString().slice(0, 10) }}\\n\\nReturn JSON with three fields:\\n\\n1. sentiment: ONE of 'enthusiastic' / 'neutral' / 'curt' / 'questioning'\\n   - enthusiastic: warm, engaged, asks questions back\\n   - neutral: polite acknowledgment, no clear opening\\n   - curt: short/dismissive, no follow-up energy\\n   - questioning: they asked something specific\\n\\n2. extracted_date: any future date or timeframe mentioned in YYYY-MM-DD format, or null. Examples: 'next Tuesday', 'after Diwali', 'in 2 weeks', 'ping me tomorrow'. If none, return null.\\n\\n3. followup_draft: 30-50 word DM that:\\n   - References their reply specifically (not the original post)\\n   - Adds one small thought or one small question\\n   - Does NOT ask for a meeting in this message\\n   - Does NOT mention Resonance, VFX, services\\n   - Indian English natural tone, no em-dashes\\n   - No 'such a...', 'love how...', 'great point'\\n   - Adjusts energy to their sentiment\\n   - Starts directly (no 'Hi [name],')\"\n    }]\n  }],\n  \"generationConfig\": {\n    \"temperature\": 0.7,\n    \"maxOutputTokens\": 500,\n    \"responseMimeType\": \"application/json\",\n    \"responseSchema\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"sentiment\": { \"type\": \"string\", \"enum\": [\"enthusiastic\", \"neutral\", \"curt\", \"questioning\"] },\n        \"extracted_date\": { \"type\": \"string\" },\n        \"followup_draft\": { \"type\": \"string\" }\n      },\n      \"required\": [\"sentiment\", \"followup_draft\"]\n    }\n  }\n}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444021",
+      "name": "WF0 Commit · Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4220,
+        460
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Gemini').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444022",
+      "name": "Compute Followup Date",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4460,
+        460
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const row = $('Classify Response').first().json;\nconst gem = $('Gemini: Sentiment + Date + Followup').first().json || {};\nconst raw = gem.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet parsed = { sentiment: 'neutral', extracted_date: null, followup_draft: '' };\ntry { parsed = JSON.parse(raw); } catch(e) {}\n\nlet sendDate;\nif (parsed.extracted_date && /^\\d{4}-\\d{2}-\\d{2}$/.test(parsed.extracted_date)) {\n  sendDate = new Date(parsed.extracted_date + 'T05:30:00Z');\n  let h = (sendDate.getUTCHours() + 5.5) % 24;\n  if (h < 11) sendDate.setUTCHours(11 - 5.5, 0, 0, 0);\n  if (h >= 20) {\n    sendDate.setUTCDate(sendDate.getUTCDate() + 1);\n    sendDate.setUTCHours(11 - 5.5, 0, 0, 0);\n  }\n} else {\n  sendDate = new Date();\n  let added = 0;\n  while (added < 2) {\n    sendDate.setUTCDate(sendDate.getUTCDate() + 1);\n    const d = new Date(sendDate.getTime() + 5.5 * 3600000).getUTCDay();\n    if (d !== 0) added++;\n  }\n  const hour = 11 + Math.floor(Math.random() * 8);\n  sendDate.setUTCHours(hour - 5, 30, 0, 0);\n}\n\nreturn [{\n  json: {\n    ...row,\n    sentiment: parsed.sentiment,\n    extracted_date: parsed.extracted_date || '',\n    followup_draft: parsed.followup_draft || '',\n    follow_up_send_date: sendDate.toISOString()\n  }\n}];"
+      }
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444023",
+      "name": "Update Commented_Posts",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        4700,
+        560
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Commented_Posts",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Tracking_ID": "={{ $json.Tracking_ID }}",
+            "Status": "={{ $json.new_status }}",
+            "Their_Response_Text": "={{ $json.their_response_text || '' }}",
+            "Response_Timestamp": "={{ $json.response_timestamp || '' }}",
+            "Response_Sentiment": "={{ $json.sentiment || '' }}",
+            "Follow_Up_Draft": "={{ $json.followup_draft || '' }}",
+            "Follow_Up_Send_Date": "={{ $json.follow_up_send_date || '' }}",
+            "Follow_Up_Notified_To_You": "no"
+          },
+          "matchingColumns": [
+            "Tracking_ID"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444024",
+      "name": "Append Touch_History",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        4940,
+        560
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Touch_History",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Touch_ID": "={{ 'touch_' + Date.now() + '_' + Math.random().toString(36).slice(2,10) }}",
+            "Person_ID": "",
+            "Person_Name": "={{ $json.Person_Name }}",
+            "Date": "={{ $json.response_timestamp || new Date().toISOString() }}",
+            "Channel": "comment",
+            "Direction": "inbound",
+            "Content_Summary": "=Reply ({{ $json.sentiment || $json.new_status }}): {{ String($json.their_response_text || '').slice(0, 100) }}",
+            "Outcome": "replied",
+            "Workflow_Source": "WF2"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Schedule · Every 4h": {
+      "main": [
+        [
+          {
+            "node": "Read System_Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read System_Status": {
+      "main": [
+        [
+          {
+            "node": "Time Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Time Gate": {
+      "main": [
+        [
+          {
+            "node": "Proceed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Proceed?": {
+      "main": [
+        [
+          {
+            "node": "Read Commented_Posts",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Commented_Posts": {
+      "main": [
+        [
+          {
+            "node": "Filter Needs Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Needs Check": {
+      "main": [
+        [
+          {
+            "node": "Per-Comment Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Per-Comment Loop": {
+      "main": [
+        [],
+        [
+          {
+            "node": "WF0 Claim · Comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Comments": {
+      "main": [
+        [
+          {
+            "node": "Phantombuster: Launch Comments Scrape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Phantombuster: Launch Comments Scrape": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Launch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Launch": {
+      "main": [
+        [
+          {
+            "node": "Wait Comments (60s)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Comments (60s)": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Fetch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Fetch": {
+      "main": [
+        [
+          {
+            "node": "Phantombuster: Fetch Comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Phantombuster: Fetch Comments": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Fetch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Fetch": {
+      "main": [
+        [
+          {
+            "node": "Classify Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Response": {
+      "main": [
+        [
+          {
+            "node": "Has Text Response?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Text Response?": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update Commented_Posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Gemini": {
+      "main": [
+        [
+          {
+            "node": "Gemini: Sentiment + Date + Followup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: Sentiment + Date + Followup": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Gemini": {
+      "main": [
+        [
+          {
+            "node": "Compute Followup Date",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute Followup Date": {
+      "main": [
+        [
+          {
+            "node": "Update Commented_Posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Commented_Posts": {
+      "main": [
+        [
+          {
+            "node": "Append Touch_History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Touch_History": {
+      "main": [
+        [
+          {
+            "node": "Per-Comment Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "executionTimeout": 1800
+  }
+}

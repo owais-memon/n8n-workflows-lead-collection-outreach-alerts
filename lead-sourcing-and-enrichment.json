@@ -1,0 +1,5195 @@
+{
+  "name": "Lead Sourcing & Enrichment (Resonance BD)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 10 * * *"
+            }
+          ]
+        }
+      },
+      "id": "22220000-0000-4000-8000-000000000001",
+      "name": "Daily 10AM Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -208,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Edit this list to add/remove news sources. afaqs has a native feed; the rest use Google News RSS per-domain (robust, no scraping).\nconst domains = [\n  'storyboard18.com', 'exchange4media.com', 'bestmediainfo.com', 'campaignindia.in',\n  'animationxpress.com', 'lbbonline.com', 'shots.net', 'adage.com', 'campaignlive.co.uk',\n  'canneslions.com', 'vesglobal.org', 'dandad.org', 'clios.com', 'goafest.com'\n];\nconst feeds = [{ feedUrl: 'https://www.afaqs.com/rss', source: 'afaqs' }];\nfor (const d of domains) {\n  feeds.push({ feedUrl: `https://news.google.com/rss/search?q=site:${d}+when:1d&hl=en-IN&gl=IN&ceid=IN:en`, source: d });\n}\nreturn feeds.map(f => ({ json: f }));"
+      },
+      "id": "22220000-0000-4000-8000-000000000002",
+      "name": "Build Source List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        32,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.feedUrl }}",
+        "options": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000003",
+      "name": "Fetch Feeds",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        320
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// === EDIT YOUR WATCHLIST + KEYWORDS HERE ===\nconst WATCHLIST = ['Nike','Netflix','Amazon','Disney','Coca-Cola','Pepsi','Tata','Reliance','Zomato','Swiggy','Flipkart','Myntra'];\nconst RELEVANCE = ['vfx','cg','cgi','animation','animated','3d','visual effects','motion','post production','post-production','film','series','show','ott','campaign','brand film','ad film','commercial','advert','production house','agency','launch','rebrand','funding','raises','appoints','wins','mandate','pitch','content','studio','game','gaming','immersive','ar ','vr ','metaverse'];\nconst domainMap = [['afaqs','afaqs'],['storyboard18','Storyboard18'],['exchange4media','exchange4media'],['bestmediainfo','BestMediaInfo'],['campaignindia','Campaign India'],['animationxpress','AnimationXpress'],['lbbonline','Little Black Book'],['shots.net','Shots'],['adage','Ad Age'],['campaignlive','Campaign'],['canneslions','Cannes Lions'],['vesglobal','VES Awards'],['dandad','D&AD'],['clios','Clio Awards'],['goafest','Goafest']];\n\nconst items = $input.all();\nconst now = Date.now();\nconst cutoff = now - 24 * 60 * 60 * 1000;\nconst seen = new Set();\nconst rows = [];\nfor (const it of items) {\n  const j = it.json || {};\n  const dateStr = j.isoDate || j.pubDate || j.date || j.published || '';\n  const ts = dateStr ? new Date(dateStr).getTime() : now;\n  if (ts && ts < cutoff) continue;\n  const title = String(j.title || '').trim();\n  const link = String(j.link || j.guid || j.id || '').trim();\n  if (!title || !link || seen.has(link)) continue;\n  seen.add(link);\n  let snippet = String(j.contentSnippet || j.content || j.summary || j.description || '');\n  snippet = snippet.replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;/gi, ' ').replace(/\\s+/g, ' ').trim().slice(0, 280);\n  let source = 'Other';\n  const idHay = (link + ' ' + title).toLowerCase();\n  for (const [k, v] of domainMap) { if (idHay.includes(k)) { source = v; break; } }\n  const hay = (title + ' ' + snippet).toLowerCase();\n  const isWatchlist = WATCHLIST.some(w => hay.includes(w.toLowerCase()));\n  const relevant = isWatchlist || RELEVANCE.some(k => hay.includes(k));\n  if (!relevant) continue;\n  rows.push({ source, title, link, snippet, date: dateStr, isWatchlist });\n}\nrows.sort((a, b) => (b.isWatchlist ? 1 : 0) - (a.isWatchlist ? 1 : 0));\nconst capped = rows.slice(0, 30);\nconst newsText = capped\n  .map((r, i) => `${i + 1}. [${r.source}]${r.isWatchlist ? ' *WATCHLIST*' : ''} ${r.title}\\n${r.snippet}\\nLink: ${r.link}`)\n  .join('\\n\\n');\nreturn [{ json: { itemCount: capped.length, newsText: newsText || 'No fresh relevant items.', items: capped } }];"
+      },
+      "id": "22220000-0000-4000-8000-000000000004",
+      "name": "Prepare Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        464,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-news",
+              "leftValue": "={{ $json.itemCount }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000005",
+      "name": "Has News?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        688,
+        320
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "22220000-0000-4000-8000-000000000006",
+      "name": "No News Today",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        912,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are an industry analyst for Resonance Digital, a VFX / CG / AI content studio in Mumbai. Your reader is a Business Development Executive (BDE) hunting for new client work.\n\nFrom the news items below:\n1. Write `dailySummary`: a concise, WhatsApp-friendly digest (short bullet lines, max ~1200 chars) of the most relevant developments in advertising, media, brands, production, animation and the creative industry.\n2. Fill `leadSignals`: ONLY genuine potential-client opportunities for a VFX/CG/AI studio — e.g. a brand launching a campaign, a new film/series/show in production, an agency win, funding rounds, award wins indicating active spenders, or a company expanding content/marketing. For each give company, signal, why it matters to us, and the source link. Set `isWatchlist` true if the item is marked *WATCHLIST* or clearly involves a tracked brand. If there are no real opportunities, return an empty array.\n\nNews items:\n\n{{ $json.newsText }}",
+        "hasOutputParser": true,
+        "batching": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000007",
+      "name": "Daily Brief LLM",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        912,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-2.5-flash",
+        "options": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000008",
+      "name": "Gemini (Brief)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        736,
+        544
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "s40jCT8mKCp1JM7G",
+          "name": "Gemini (Resonance BD)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"dailySummary\": { \"type\": \"string\" },\n    \"leadSignals\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"company\": { \"type\": \"string\" },\n          \"signal\": { \"type\": \"string\" },\n          \"whyItMatters\": { \"type\": \"string\" },\n          \"sourceLink\": { \"type\": \"string\" },\n          \"isWatchlist\": { \"type\": \"boolean\" }\n        },\n        \"required\": [\"company\", \"signal\", \"whyItMatters\", \"sourceLink\", \"isWatchlist\"]\n      }\n    }\n  },\n  \"required\": [\"dailySummary\", \"leadSignals\"]\n}"
+      },
+      "id": "22220000-0000-4000-8000-000000000009",
+      "name": "Brief Output Schema",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1072,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst summary = (d.output && d.output.dailySummary) || 'No summary available.';\nconst summaryText = `📊 *Resonance Daily Industry Brief*\\n${new Date().toDateString()}\\n\\n${summary}`;\nreturn [{ json: { summaryText } }];"
+      },
+      "id": "22220000-0000-4000-8000-00000000000a",
+      "name": "Format Brief",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1184,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $env.WHATSAPP_SENDER_PHONE_ID }}",
+        "recipientPhoneNumber": "YOUR_WHATSAPP_NUMBER",
+        "textBody": "={{ $('Format Brief').item.json.summaryText }}",
+        "additionalFields": {}
+      },
+      "id": "22220000-0000-4000-8000-00000000000b",
+      "name": "Send Summary WhatsApp",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        1408,
+        144
+      ],
+      "webhookId": "ae65afee-c469-42d5-94f4-8898775ee2b6",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "your-email@example.com",
+        "subject": "Resonance Daily Industry Brief",
+        "emailType": "text",
+        "message": "={{ $('Format Brief').item.json.summaryText }}",
+        "options": {}
+      },
+      "id": "22220000-0000-4000-8000-00000000000c",
+      "name": "Send Summary Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1408,
+        304
+      ],
+      "webhookId": "728b856d-4eb7-4b27-b7fa-609d663dfe71",
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "ghkKIghDdiuZJcRt",
+          "name": "Gmail Primary (Resonance BD)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ $('Format Brief').item.json.summaryText }}",
+        "additionalFields": {}
+      },
+      "id": "22220000-0000-4000-8000-00000000000d",
+      "name": "Telegram Summary (fallback)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1632,
+        144
+      ],
+      "webhookId": "803b878f-454d-4eb1-86f4-6067a5a0db46",
+      "credentials": {
+        "telegramApi": {
+          "id": "Foj9sx4Kjfi03pw9",
+          "name": "Telegram (Resonance BD)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-leads",
+              "leftValue": "={{ ($json.output.leadSignals || []).length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "22220000-0000-4000-8000-00000000000e",
+      "name": "Has Lead Signals?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1184,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst leads = (d.output && d.output.leadSignals) || [];\nconst lines = leads\n  .map((l, i) => `${i + 1}. *${l.company}*${l.isWatchlist ? ' ⭐' : ''}\\n   ${l.signal}\\n   Why: ${l.whyItMatters}\\n   ${l.sourceLink}`)\n  .join('\\n\\n');\nconst alertText = `🎯 *Potential client signals (${leads.length})*\\n\\n${lines}`;\nreturn [{ json: { alertText } }];"
+      },
+      "id": "22220000-0000-4000-8000-00000000000f",
+      "name": "Format Leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1408,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $env.WHATSAPP_SENDER_PHONE_ID }}",
+        "recipientPhoneNumber": "YOUR_WHATSAPP_NUMBER",
+        "textBody": "={{ $('Format Leads').item.json.alertText }}",
+        "additionalFields": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000010",
+      "name": "Send Lead Alert WhatsApp",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        1792,
+        400
+      ],
+      "webhookId": "b05ba0a4-e4b1-4869-beac-5560327f9007",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "your-email@example.com",
+        "subject": "Resonance — Potential Client Signals",
+        "emailType": "text",
+        "message": "={{ $('Format Leads').item.json.alertText }}",
+        "options": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000011",
+      "name": "Send Lead Alert Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1616,
+        512
+      ],
+      "webhookId": "a361f6b7-0b50-4bab-9c1d-8ae729ba4b54",
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "ghkKIghDdiuZJcRt",
+          "name": "Gmail Primary (Resonance BD)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ $('Format Leads').item.json.alertText }}",
+        "additionalFields": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000012",
+      "name": "Telegram Alert (fallback)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1936,
+        416
+      ],
+      "webhookId": "9e560b91-3a03-489a-9d17-28833b85b4cd",
+      "credentials": {
+        "telegramApi": {
+          "id": "Foj9sx4Kjfi03pw9",
+          "name": "Telegram (Resonance BD)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst leads = (d.output && d.output.leadSignals) || [];\nconst today = new Date().toISOString().slice(0, 10);\nreturn leads.map(l => ({ json: {\n  date: today,\n  company: l.company || '',\n  signal: l.signal || '',\n  whyItMatters: l.whyItMatters || '',\n  isWatchlist: l.isWatchlist ? 'yes' : 'no',\n  sourceLink: l.sourceLink || '',\n  status: 'new',\n  rowKey: `${(l.company || '').toLowerCase()}|${l.sourceLink || ''}`\n} }));"
+      },
+      "id": "22220000-0000-4000-8000-000000000013",
+      "name": "Lead Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1408,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "<<PASTE_CRM_WORKBOOK_ID>>",
+          "cachedResultName": "Resonance Leads"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads",
+          "cachedResultName": "Leads"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "rowKey"
+          ],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000014",
+      "name": "Log Leads to Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1632,
+        784
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "SDg7dl2pZyYOfRen",
+          "name": "Google Sheets (Resonance BD)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "updates": [
+          "messages"
+        ],
+        "options": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000015",
+      "name": "WhatsApp Message In",
+      "type": "n8n-nodes-base.whatsAppTrigger",
+      "typeVersion": 1,
+      "position": [
+        -208,
+        1024
+      ],
+      "webhookId": "b12bacbb-0727-4eb1-a34e-8ec0f18e9cdd",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000016",
+      "name": "Telegram Message In",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -208,
+        1200
+      ],
+      "webhookId": "bddafe13-eb73-4a59-ae2a-4c30f3b334da",
+      "credentials": {
+        "telegramApi": {
+          "id": "Foj9sx4Kjfi03pw9",
+          "name": "Telegram (Resonance BD)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "n-1",
+              "name": "question",
+              "value": "={{ $json.message ? $json.message.text : $json.messages[0].text.body }}",
+              "type": "string"
+            },
+            {
+              "id": "n-2",
+              "name": "sender",
+              "value": "={{ $json.message ? $json.message.chat.id : $json.messages[0].from }}",
+              "type": "string"
+            },
+            {
+              "id": "n-3",
+              "name": "channel",
+              "value": "={{ $json.message ? 'telegram' : 'whatsapp' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000017",
+      "name": "Normalise In",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        48,
+        1104
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "allow-wa",
+              "leftValue": "={{ $json.sender }}",
+              "rightValue": "YOUR_WHATSAPP_NUMBER",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "allow-tg",
+              "leftValue": "={{ $json.sender }}",
+              "rightValue": "={{ $env.TELEGRAM_CHAT_ID }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000018",
+      "name": "Allowed Sender?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        288,
+        1104
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "22220000-0000-4000-8000-000000000019",
+      "name": "Ignore Sender",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        512,
+        1280
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.question }}",
+        "options": {
+          "systemMessage": "You are the research assistant for a Business Development Executive at Resonance Digital, a VFX/CG/AI content studio in Mumbai. When asked, use your tools to fetch the latest news or details from Indian and global advertising/media/production sources (afaqs, Storyboard18, exchange4media, Little Black Book, AnimationXpress, Ad Age, Shots, award sites, etc.). Use 'afaqs Latest' for Indian ad/media headlines, 'Industry News Search' to search any topic/brand/agency across these sources, and 'Open Article' to read a specific article URL for detail. Answer concisely for WhatsApp (under ~1500 characters). Always highlight anything relevant to winning VFX/CG/AI work (brand campaigns, new productions, agency wins, funding, content expansion). Make at most 3 tool calls per question. If a site blocks access, say so briefly and answer from the headline/snippet you have."
+        }
+      },
+      "id": "22220000-0000-4000-8000-00000000001a",
+      "name": "News Q&A Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        544,
+        1088
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-2.5-flash",
+        "options": {}
+      },
+      "id": "22220000-0000-4000-8000-00000000001b",
+      "name": "Gemini (Q&A)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        432,
+        1312
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "s40jCT8mKCp1JM7G",
+          "name": "Gemini (Resonance BD)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.sender }}",
+        "contextWindowLength": 2
+      },
+      "id": "22220000-0000-4000-8000-00000000001c",
+      "name": "Q&A Memory (last 2)",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        560,
+        1312
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Get the latest headlines from afaqs.com (Indian advertising, media and marketing news). Returns an RSS feed of recent articles. No input required.",
+        "url": "https://www.afaqs.com/rss"
+      },
+      "id": "22220000-0000-4000-8000-00000000001d",
+      "name": "Tool: afaqs Latest",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [
+        704,
+        1312
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "toolDescription": "Search recent advertising/media/production/VFX news by keyword (brand, agency, topic) across the web via Google News. Use for 'latest on X' questions.",
+        "url": "https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en",
+        "placeholderDefinitions": {
+          "values": [
+            {
+              "name": "query",
+              "description": "keywords to search, e.g. 'Nike campaign' or 'Netflix India series'",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "22220000-0000-4000-8000-00000000001e",
+      "name": "Tool: Industry News Search",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [
+        848,
+        1312
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "toolDescription": "Fetch the full content of a specific article or web page by its URL. Use this to read details after finding a relevant headline.",
+        "url": "{url}",
+        "placeholderDefinitions": {
+          "values": [
+            {
+              "name": "url",
+              "description": "the full https:// URL of the article to open",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "22220000-0000-4000-8000-00000000001f",
+      "name": "Tool: Open Article",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [
+        992,
+        1312
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "is-tg",
+              "leftValue": "={{ $('Normalise In').item.json.channel }}",
+              "rightValue": "telegram",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000020",
+      "name": "Route Reply",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        912,
+        1088
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Normalise In').item.json.sender }}",
+        "text": "={{ $json.output }}",
+        "additionalFields": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000021",
+      "name": "Telegram Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1120,
+        1008
+      ],
+      "webhookId": "e5841cde-ecb7-4b7a-bac7-3002bb74b3f9",
+      "credentials": {
+        "telegramApi": {
+          "id": "Foj9sx4Kjfi03pw9",
+          "name": "Telegram (Resonance BD)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $env.WHATSAPP_SENDER_PHONE_ID }}",
+        "recipientPhoneNumber": "={{ $('Normalise In').item.json.sender }}",
+        "textBody": "={{ $json.output }}",
+        "additionalFields": {}
+      },
+      "id": "22220000-0000-4000-8000-000000000022",
+      "name": "WhatsApp Reply",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        1184
+      ],
+      "webhookId": "f75be66f-3929-432e-a762-3b3d7834630f",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "content": "## Section 1 — Daily Brief (NO AI agent)\n10:00 AM IST. Build Source List → RSS reads 15 sources (afaqs + Google News per-domain). Prepare Digest dedupes, keeps last 24h, PRE-LLM keyword/watchlist filter, caps 30. Skips Gemini on empty days. ONE Gemini Flash call → summary + lead signals. Sends to WhatsApp + Email (Telegram fallback if WhatsApp fails). Logs leads to Google Sheets.\n\n**Edit watchlist & keywords inside the 'Prepare Digest' node. Edit sources in 'Build Source List'.**",
+        "height": 150,
+        "width": 1180,
+        "color": 4
+      },
+      "id": "22220000-0000-4000-8000-000000000023",
+      "name": "Section 1 — Scheduled Brief",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -240,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Section 2 — WhatsApp/Telegram Q&A (Gemini agent)\nAsk via WhatsApp OR Telegram → Normalise → ALLOW-LIST (only your number/chat triggers the paid agent) → Gemini Flash agent (memory = last 2 exchanges) with 3 fetch tools → reply on the same channel you used. Runs only when you message = low cost.",
+        "height": 130,
+        "width": 1180,
+        "color": 5
+      },
+      "id": "22220000-0000-4000-8000-000000000024",
+      "name": "Section 2 — On-Demand Q&A",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -240,
+        880
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## ⚙️ Before activating\n**Credentials:**\n- Google Gemini (PaLM) API → both Gemini nodes\n- WhatsApp Business Cloud → 3 WhatsApp nodes + WhatsApp Trigger\n- Google Sheets OAuth → Log Leads to Sheet\n- SMTP → both Send Email nodes\n- Telegram bot token → Telegram nodes + Telegram Trigger\n\n**Workflow Variables (Settings → Variables):**\n- senderPhoneId, bdeNumber, telegramChatId\n- emailTo, emailFrom, leadsSheetId\n\n**Google Sheet:** create a tab named `Leads` with headers: date, company, signal, whyItMatters, isWatchlist, sourceLink, status, rowKey.\n\nThe 10am WhatsApp push is business-initiated → may need an approved template.",
+        "height": 320,
+        "width": 520,
+        "color": 3
+      },
+      "id": "22220000-0000-4000-8000-000000000025",
+      "name": "Setup Required",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1984,
+        128
+      ]
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000030",
+      "name": "When Called by Lead-Gen",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -200,
+        1640
+      ],
+      "parameters": {
+        "inputSource": "jsonExample",
+        "jsonExample": "{\n  \"action\": \"news_leadgen\",\n  \"keywords\": \"VFX studios Mumbai\",\n  \"maxResults\": 20\n}"
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000031",
+      "name": "Read Leads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        60,
+        1640
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "<<PASTE_CRM_WORKBOOK_ID>>",
+          "cachedResultName": "Resonance Leads"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads",
+          "cachedResultName": "Leads"
+        },
+        "range": "Leads!A:H",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "SDg7dl2pZyYOfRen",
+          "name": "Google Sheets (Resonance BD)"
+        }
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000032",
+      "name": "Only New Leads",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [
+        320,
+        1640
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "only-new",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "new",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000033",
+      "name": "Section 3 — Callable by Lead-Gen",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -240,
+        1480
+      ],
+      "parameters": {
+        "content": "## Section 3 — Callable sub-workflow\nYour lead-gen workflow calls this via an **Execute Workflow** node. This entry point reads the Leads sheet, returns rows with status='new', and your lead-gen workflow continues from there to gather people/contact data. No Gemini cost, no messages sent. (After enriching, your lead-gen workflow should set status to 'enriched' so they aren't returned again.)",
+        "width": 760,
+        "height": 130,
+        "color": 6
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111001",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        100,
+        40
+      ],
+      "parameters": {
+        "content": "## WF1 — Agency Org Chart Builder\n\n**Trigger:** New `pending` row in Companies_Input (CRM workbook). Polls every 15 min.\n\n**Output:** Enriched rows in Master_Leads with Email, Phone, Column L (work summary + observation), Column M (company snapshot), Column Q (cold-call brief), Signal_Score.\n\n**Before activating:**\n1. Replace `<<PASTE_CRM_WORKBOOK_ID>>` and `<<PASTE_LOGS_WORKBOOK_ID>>` in all Sheets nodes\n2. Set env vars:\n   - `WF0_BASE_URL` — e.g. `https://your-n8n-instance.example.com` (no trailing slash)\n   - `PHANTOMBUSTER_AGENT_COMPANY_EMPLOYEES` — agent ID from Phantombuster dashboard\n   - `PHANTOMBUSTER_AGENT_PROFILE_SCRAPER` — agent ID\n   - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OPERATOR_CHAT_ID`\n3. Attach Google Sheets credential to all Sheets nodes\n4. Activate\n\n**Design note:** All credentials are fetched via WF0 (claim) and confirmed via WF0/commit. Failures fall through gracefully — a missing Lusha credit won't kill the whole company processing.",
+        "width": 700,
+        "height": 360,
+        "color": 7
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111002",
+      "name": "Trigger · Companies_Input",
+      "type": "n8n-nodes-base.googleSheetsTrigger",
+      "typeVersion": 1,
+      "position": [
+        140,
+        460
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyX",
+              "value": 15,
+              "unit": "minutes"
+            }
+          ]
+        },
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gid=0",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/<<PASTE_CRM_WORKBOOK_ID>>/edit#gid=0",
+          "cachedResultName": "Companies_Input"
+        },
+        "event": "anyUpdate",
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "SDg7dl2pZyYOfRen",
+          "name": "Google Sheets (Resonance BD)"
+        }
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111003",
+      "name": "Filter Pending Only",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        380,
+        460
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const items = $input.all();\nconst pending = items.filter(i => String(i.json.Status || '').toLowerCase().trim() === 'pending');\nif (pending.length === 0) return [];\nreturn pending;"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111004",
+      "name": "Normalize Company",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        620,
+        460
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "n1",
+              "name": "company_name_raw",
+              "type": "string",
+              "value": "={{ $json.Company_Name }}"
+            },
+            {
+              "id": "n2",
+              "name": "company_name_clean",
+              "type": "string",
+              "value": "={{ String($json.Company_Name || '').replace(/pvt\\.?\\s*ltd\\.?|india|private limited/gi, '').trim() }}"
+            },
+            {
+              "id": "n3",
+              "name": "company_type",
+              "type": "string",
+              "value": "={{ $json.Company_Type }}"
+            },
+            {
+              "id": "n4",
+              "name": "company_linkedin",
+              "type": "string",
+              "value": "={{ $json.Company_LinkedIn_URL }}"
+            },
+            {
+              "id": "n5",
+              "name": "company_website",
+              "type": "string",
+              "value": "={{ $json.Company_Website }}"
+            },
+            {
+              "id": "n6",
+              "name": "company_domain",
+              "type": "string",
+              "value": "={{ String($json.Company_Website || '').replace(/https?:\\/\\/(www\\.)?/, '').replace(/\\/.*$/, '') }}"
+            },
+            {
+              "id": "n7",
+              "name": "input_row_number",
+              "type": "number",
+              "value": "={{ $json.row_number }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111005",
+      "name": "Fetch Team Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        880,
+        460
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.company_website }}/team",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": true,
+              "maxRedirects": 5
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111006",
+      "name": "Detect Email Pattern",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        460
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const body = String($input.first().json.data || $input.first().json.body || '');\nconst prev = $('Normalize Company').first().json;\nconst domain = prev.company_domain || '';\n\nconst emailMatches = body.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}/g) || [];\nconst onDomain = emailMatches.filter(e => e.toLowerCase().endsWith('@' + domain.toLowerCase()));\nconst samples = onDomain.slice(0, 5);\n\nlet pattern = null;\nfor (const email of samples) {\n  const local = email.split('@')[0];\n  if (local.includes('.')) { pattern = 'firstname.lastname'; break; }\n  else if (local.length <= 4) { pattern = 'first_initial_last'; break; }\n  else { pattern = 'firstname'; break; }\n}\n\nreturn [{ json: { ...prev, email_pattern: pattern, sample_emails: samples, team_page_emails_found: onDomain.length } }];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111007",
+      "name": "WF0 Claim · Phantombuster (Employees)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1400,
+        460
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"phantombuster\",\n  \"estimated_units\": 1\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111008",
+      "name": "Phantombuster: Launch Employees Scraper",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1660,
+        460
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.phantombuster.com/api/v2/agents/launch",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Phantombuster-Key",
+              "value": "={{ $json.api_key }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"id\": \"{{ $env.PHANTOMBUSTER_AGENT_COMPANY_EMPLOYEES }}\",\n  \"argument\": {\n    \"companyUrl\": \"{{ $('Normalize Company').first().json.company_linkedin }}\",\n    \"numberOfPagesPerLaunch\": 5\n  }\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111009",
+      "name": "WF0 Commit · Phantombuster Launch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1920,
+        460
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Phantombuster (Employees)').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111010",
+      "name": "Wait for Phantom (3 min)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2180,
+        460
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "minutes"
+      },
+      "webhookId": "2893b72d-7ff2-4bae-9200-5e1f7e5bab6c"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111011",
+      "name": "WF0 Claim · Phantombuster (Fetch)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2440,
+        460
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"phantombuster\",\n  \"estimated_units\": 0\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111012",
+      "name": "Phantombuster: Fetch Output",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2700,
+        460
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.phantombuster.com/api/v2/agents/fetch-output?id={{ $env.PHANTOMBUSTER_AGENT_COMPANY_EMPLOYEES }}&mode=last",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Phantombuster-Key",
+              "value": "={{ $json.api_key }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111013",
+      "name": "WF0 Commit · Phantombuster Fetch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2960,
+        460
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Phantombuster (Fetch)').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111014",
+      "name": "Filter Target Titles",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3220,
+        460
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const fetchResult = $('Phantombuster: Fetch Output').first().json;\nlet employees = [];\n\nif (Array.isArray(fetchResult.results)) employees = fetchResult.results;\nelse if (Array.isArray(fetchResult.data)) employees = fetchResult.data;\nelse if (Array.isArray(fetchResult.output)) employees = fetchResult.output;\nelse if (fetchResult.resultObject) {\n  try { employees = JSON.parse(fetchResult.resultObject); } catch(e) {}\n}\n\nconst targetTitles = [\n  'creative director', 'executive creative director', 'group creative director',\n  'producer', 'executive producer', 'head of production',\n  'agency producer', 'post producer', 'post-production producer',\n  'ecd', 'gcd', 'cco', 'chief creative officer', 'national creative director',\n  'production head', 'creative head', 'head of post'\n];\n\nconst company = $('Detect Email Pattern').first().json;\n\nconst filtered = employees.filter(emp => {\n  const title = String(emp.title || emp.headline || '').toLowerCase();\n  return targetTitles.some(t => title.includes(t));\n});\n\nif (filtered.length === 0) {\n  return [{ json: { skip_company: true, reason: 'no_target_titles_found', employees_total: employees.length, ...company } }];\n}\n\nreturn filtered.map(emp => ({\n  json: {\n    ...company,\n    person_name: emp.name || emp.fullName || '',\n    designation: emp.title || emp.headline || '',\n    linkedin_url: emp.profileUrl || emp.linkedinUrl || emp.url || '',\n    location: emp.location || '',\n    raw_employee: emp\n  }\n}));"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111015",
+      "name": "Per-Person Loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        3480,
+        460
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111016",
+      "name": "Generate Person_ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3480,
+        700
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('crypto');\nconst item = $input.first().json;\nconst url = String(item.linkedin_url || '');\nif (!url) {\n  return [{ json: { ...item, skip_person: true, skip_reason: 'no_linkedin_url' } }];\n}\nconst personId = crypto.createHash('md5').update(url).digest('hex');\nreturn [{ json: { ...item, person_id: personId } }];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111017",
+      "name": "Lookup Master_Leads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3720,
+        700
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Master_Leads",
+          "mode": "name"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "Person_ID",
+              "lookupValue": "={{ $json.person_id }}"
+            }
+          ]
+        },
+        "options": {
+          "returnFirstMatch": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "SDg7dl2pZyYOfRen",
+          "name": "Google Sheets (Resonance BD)"
+        }
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111018",
+      "name": "Already Enriched?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3960,
+        700
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-enriched-1",
+              "leftValue": "={{ $json.Email_Work || $json.Email_Personal || '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111019",
+      "name": "WF0 Claim · Profile Scrape",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4200,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"phantombuster\",\n  \"estimated_units\": 1\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111020",
+      "name": "Phantombuster: Launch Profile Scraper",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4440,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.phantombuster.com/api/v2/agents/launch",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Phantombuster-Key",
+              "value": "={{ $json.api_key }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"id\": \"{{ $env.PHANTOMBUSTER_AGENT_PROFILE_SCRAPER }}\",\n  \"argument\": {\n    \"profileUrls\": [\"{{ $('Generate Person_ID').first().json.linkedin_url }}\"]\n  }\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111021",
+      "name": "WF0 Commit · Profile Launch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4680,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Profile Scrape').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111022",
+      "name": "Wait Profile (2 min)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        4920,
+        820
+      ],
+      "parameters": {
+        "amount": 2,
+        "unit": "minutes"
+      },
+      "webhookId": "313066e3-0440-47fc-b253-edff83205615"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111023",
+      "name": "WF0 Claim · Profile Fetch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        5160,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"phantombuster\",\n  \"estimated_units\": 0\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111024",
+      "name": "Phantombuster: Fetch Profile",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        5400,
+        820
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.phantombuster.com/api/v2/agents/fetch-output?id={{ $env.PHANTOMBUSTER_AGENT_PROFILE_SCRAPER }}&mode=last",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Phantombuster-Key",
+              "value": "={{ $json.api_key }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111025",
+      "name": "WF0 Commit · Profile Fetch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        5640,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Profile Fetch').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111026",
+      "name": "Parse LinkedIn Profile",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5880,
+        820
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const fetchResult = $('Phantombuster: Fetch Profile').first().json;\nlet profiles = [];\n\nif (Array.isArray(fetchResult.results)) profiles = fetchResult.results;\nelse if (Array.isArray(fetchResult.data)) profiles = fetchResult.data;\nelse if (fetchResult.resultObject) {\n  try { profiles = JSON.parse(fetchResult.resultObject); } catch(e) {}\n}\n\nconst profile = profiles[0] || {};\nconst person = $('Generate Person_ID').first().json;\n\nconst contactEmails = (profile.contactInfo && profile.contactInfo.emails) || profile.emails || [];\nconst personalEmail = contactEmails.find(e => /gmail\\.com|hotmail\\.com|yahoo\\.com|outlook\\.com|protonmail\\.com|icloud\\.com/i.test(e));\nconst workEmail = contactEmails.find(e => e !== personalEmail);\n\nconst recentPosts = (profile.posts || profile.activity || []).slice(0, 20).map(p => ({\n  date: p.date || p.timestamp || p.publishedAt || null,\n  text: p.text || p.content || '',\n  type: p.media ? 'media' : 'text'\n}));\n\nconst lastPostDate = recentPosts.length > 0 && recentPosts[0].date ? recentPosts[0].date : null;\n\nconst experience = (profile.experience || profile.experiences || []).slice(0, 5).map(e => ({\n  title: e.title || '',\n  company: e.company || e.companyName || '',\n  duration: e.duration || e.dateRange || ''\n}));\n\nconst featured = profile.featured || profile.featuredItems || [];\n\nconst instagramHandle = profile.instagram || (profile.contactInfo && profile.contactInfo.instagram) || null;\n\nreturn [{\n  json: {\n    ...person,\n    profile_raw: profile,\n    personal_email_from_li: personalEmail || null,\n    work_email_from_li: workEmail || null,\n    recent_posts: recentPosts,\n    last_post_date: lastPostDate,\n    experience: experience,\n    featured_projects: featured,\n    instagram_handle: instagramHandle\n  }\n}];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111027",
+      "name": "Generate Email Guesses",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6120,
+        820
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const data = $input.first().json;\nconst name = String(data.person_name || '').toLowerCase().trim();\nconst parts = name.split(/\\s+/).filter(Boolean);\nconst first = parts[0] || '';\nconst last = parts[parts.length - 1] || '';\nconst pattern = data.email_pattern;\nconst domain = data.company_domain;\n\nconst guesses = new Set();\nif (first && last && domain) {\n  if (pattern === 'firstname.lastname') guesses.add(`${first}.${last}@${domain}`);\n  else if (pattern === 'first_initial_last') guesses.add(`${first[0]}${last}@${domain}`);\n  else if (pattern === 'firstname') guesses.add(`${first}@${domain}`);\n  guesses.add(`${first}.${last}@${domain}`);\n  guesses.add(`${first}@${domain}`);\n  guesses.add(`${first}${last}@${domain}`);\n  if (first[0]) guesses.add(`${first[0]}${last}@${domain}`);\n}\n\nreturn [{ json: { ...data, email_guesses: Array.from(guesses) } }];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111028",
+      "name": "WF0 Claim · MillionVerifier",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        6360,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"millionverifier\",\n  \"estimated_units\": {{ ($json.email_guesses || []).length }}\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111029",
+      "name": "Verify Email Guesses",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6600,
+        820
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const data = $('Generate Email Guesses').first().json;\nconst cred = $('WF0 Claim · MillionVerifier').first().json;\nconst guesses = data.email_guesses || [];\nconst apiKey = cred.api_key;\n\nlet validEmail = null;\nlet checkedCount = 0;\n\nif (apiKey && cred.should_proceed) {\n  for (const email of guesses) {\n    checkedCount++;\n    try {\n      const url = `https://api.millionverifier.com/api/v3/?api=${encodeURIComponent(apiKey)}&email=${encodeURIComponent(email)}`;\n      const res = await $helpers.httpRequest({ method: 'GET', url, timeout: 10000, json: true });\n      const r = String(res.result || res.resultcode || '').toLowerCase();\n      if (r === 'ok' || r === 'valid' || r === '1') { validEmail = email; break; }\n    } catch (e) {\n      // continue to next guess\n    }\n  }\n}\n\nreturn [{ json: { ...data, mv_checked_count: checkedCount, email_work_guessed: validEmail } }];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111030",
+      "name": "WF0 Commit · MillionVerifier",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        6840,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · MillionVerifier').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111031",
+      "name": "Consolidate Emails (pre-Apollo)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7080,
+        820
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const data = $('Verify Email Guesses').first().json;\nconst profile = $('Parse LinkedIn Profile').first().json;\n\nconst emailPersonal = profile.personal_email_from_li || '';\nconst emailWork = profile.work_email_from_li || data.email_work_guessed || '';\nconst needsApollo = !emailWork && !emailPersonal;\n\nreturn [{ json: { ...data, email_personal_final: emailPersonal, email_work_final: emailWork, needs_apollo: needsApollo } }];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111032",
+      "name": "WF0 Claim · Apollo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        7320,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"apollo\",\n  \"estimated_units\": 1\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111033",
+      "name": "Apollo: People Match",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        7560,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/v1/people/match",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"api_key\": \"{{ $json.api_key }}\",\n  \"linkedin_url\": \"{{ $('Consolidate Emails (pre-Apollo)').first().json.linkedin_url }}\",\n  \"reveal_personal_emails\": true\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111034",
+      "name": "WF0 Commit · Apollo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        7800,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Apollo').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111035",
+      "name": "Merge Apollo Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        8040,
+        820
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const data = $('Consolidate Emails (pre-Apollo)').first().json;\nconst apolloResp = $('Apollo: People Match').first().json || {};\nconst person = apolloResp.person || {};\n\nconst apolloPersonalEmail = person.personal_email || person.personal_emails?.[0] || '';\nconst apolloWorkEmail = person.email || person.work_email || '';\nconst apolloPhone = (person.phone_numbers && person.phone_numbers[0] && (person.phone_numbers[0].raw_number || person.phone_numbers[0].number)) || null;\n\nreturn [{ json: {\n  ...data,\n  email_personal_final: data.email_personal_final || apolloPersonalEmail || '',\n  email_work_final: data.email_work_final || apolloWorkEmail || '',\n  phone_apollo: apolloPhone\n} }];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111036",
+      "name": "WF0 Claim · Lusha",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        8280,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"lusha\",\n  \"estimated_units\": 1\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111037",
+      "name": "Lusha: Person Lookup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        8520,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.lusha.com/person",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "api_key",
+              "value": "={{ $json.api_key }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"linkedinUrl\": \"{{ $('Merge Apollo Result').first().json.linkedin_url }}\",\n  \"firstName\": \"{{ String($('Merge Apollo Result').first().json.person_name || '').split(' ')[0] }}\",\n  \"lastName\": \"{{ String($('Merge Apollo Result').first().json.person_name || '').split(' ').slice(-1)[0] }}\"\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111038",
+      "name": "WF0 Commit · Lusha",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        8760,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Lusha').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111039",
+      "name": "Extract + Normalize Phone",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9000,
+        820
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const data = $('Merge Apollo Result').first().json;\nconst lusha = $('Lusha: Person Lookup').first().json || {};\nconst lushaData = lusha.data || {};\nconst phones = lushaData.phoneNumbers || [];\n\nconst mobile = phones.find(p => String(p.type || '').toLowerCase() === 'mobile')?.number;\nconst direct = phones.find(p => String(p.type || '').toLowerCase() === 'direct')?.number;\nconst phoneLusha = mobile || direct || null;\nconst phoneRaw = phoneLusha || data.phone_apollo || null;\n\nlet phoneE164 = null;\nif (phoneRaw) {\n  let cleaned = String(phoneRaw).replace(/\\D/g, '');\n  if (cleaned.startsWith('91') && cleaned.length === 12) phoneE164 = '+' + cleaned;\n  else if (cleaned.length === 10) phoneE164 = '+91' + cleaned;\n  else if (cleaned.length > 0) phoneE164 = '+' + cleaned;\n}\n\nreturn [{ json: { ...data, phone_lusha: phoneLusha, phone_final: phoneE164, whatsapp_verified: null } }];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111040",
+      "name": "Has Instagram Handle?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        9240,
+        820
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-ig-1",
+              "leftValue": "={{ $json.instagram_handle || '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111041",
+      "name": "WF0 Claim · Apify (IG)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        9480,
+        700
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"apify\",\n  \"estimated_units\": 1\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111042",
+      "name": "Apify: Instagram Profile Scrape",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        9720,
+        700
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.apify.com/v2/acts/apify~instagram-profile-scraper/run-sync-get-dataset-items?token={{ $json.api_key }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"usernames\": [\"{{ $('Extract + Normalize Phone').first().json.instagram_handle }}\"],\n  \"resultsLimit\": 20\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111043",
+      "name": "WF0 Commit · Apify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        9960,
+        700
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Apify (IG)').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111044",
+      "name": "Extract IG Posts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        10200,
+        700
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const data = $('Extract + Normalize Phone').first().json;\nconst igResp = $('Apify: Instagram Profile Scrape').first().json;\nlet posts = [];\nif (Array.isArray(igResp)) posts = igResp;\nelse if (Array.isArray(igResp.items)) posts = igResp.items;\nelse if (igResp.posts) posts = igResp.posts;\n\nconst extracted = posts.slice(0, 20).map(p => ({\n  caption: p.caption || p.text || '',\n  type: p.type || '',\n  date: p.timestamp || p.takenAt || null,\n  url: p.url || ''\n}));\n\nreturn [{ json: { ...data, person_instagram_posts: extracted, ig_post_count: extracted.length } }];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111045",
+      "name": "Skip Instagram",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        9480,
+        940
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "skip-ig-1",
+              "name": "person_instagram_posts",
+              "type": "array",
+              "value": "={{ [] }}"
+            },
+            {
+              "id": "skip-ig-2",
+              "name": "ig_post_count",
+              "type": "number",
+              "value": "=0"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111046",
+      "name": "Merge Enrichment",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        10440,
+        820
+      ],
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111047",
+      "name": "STUB: Video Pipeline (deferred)",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        12200,
+        200
+      ],
+      "parameters": {
+        "content": "## Video Pipeline (deferred to v2)\n\nThe spec's heavy multimodal Column L pipeline (yt-dlp → ffmpeg → Groq Whisper → Gemini Vision with 10 keyframes) is **NOT** in this v1. WF1 ships with the text-only path only.\n\n**When ready to add (v2):**\n1. Add Execute Command nodes for yt-dlp + ffmpeg (requires Docker container has them installed)\n2. Add Groq Whisper transcription\n3. Add Gemini multimodal call with base64 keyframes + transcript\n4. Route through the `should_run_video=true` branch from `Score & Attribution` node\n\n**Why deferred:** Each video adds 2-5 min runtime per lead and is brittle (yt-dlp/ffmpeg paths, large binary handling). Get text v1 working first.",
+        "width": 500,
+        "height": 260,
+        "color": 5
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111048",
+      "name": "Identify Target Ad",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        10680,
+        820
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const data = $input.first().json;\nconst recentPosts = data.recent_posts || [];\nconst igPosts = data.person_instagram_posts || [];\nconst featured = data.featured_projects || [];\n\nconst allText = [\n  ...recentPosts.map(p => p.text),\n  ...igPosts.map(p => p.caption),\n  ...featured.map(f => f.description || f.title || '')\n].filter(Boolean).join(' ');\n\nconst brandPattern = /\\b([A-Z][a-zA-Z]+(?:\\s+[A-Z][a-zA-Z]+)?)\\s+(?:ad|campaign|spot|commercial|launch|film|shoot|tvc)\\b/g;\nconst matches = [...allText.matchAll(brandPattern)];\nconst candidateBrand = matches.length > 0 ? matches[0][1] : null;\n\nreturn [{ json: { ...data, target_brand: candidateBrand, source_text_length: allText.length } }];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111049",
+      "name": "WF0 Claim · YouTube (Person)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        10920,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"youtube\",\n  \"estimated_units\": 100\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111050",
+      "name": "YouTube Search (Person Ad)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        11160,
+        820
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://www.googleapis.com/youtube/v3/search?part=snippet&q={{ encodeURIComponent(($('Identify Target Ad').first().json.target_brand || '') + ' ' + $('Identify Target Ad').first().json.company_name_clean + ' ad') }}&maxResults=5&order=date&type=video&key={{ $json.api_key }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111051",
+      "name": "WF0 Commit · YouTube (Person)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        11400,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · YouTube (Person)').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111052",
+      "name": "Score & Attribution",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        11640,
+        820
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const data = $('Identify Target Ad').first().json;\nconst ytResp = $('YouTube Search (Person Ad)').first().json || {};\nconst videos = ytResp.items || [];\n\n// --- branch awareness (added) ---\nconst __research = ($('Research Company Work (Sub-WF)').first() && $('Research Company Work (Sub-WF)').first().json) || {};\nconst __workAll = Array.isArray(__research.workItems) ? __research.workItems : (Array.isArray(__research.branch_work) ? __research.branch_work : []);\nconst __office = String(data.office_region || '').toLowerCase();\nfunction __branchOk(it){ const b = String(it.branch_city || it.branch || it.office || '').toLowerCase(); if (!b || !__office) return false; return b.indexOf(__office) !== -1 || __office.indexOf(b) !== -1; }\nconst __branchWork = __workAll.filter(__branchOk);\nconst __hasResearch = __workAll.length > 0;\nconst __branchAttributionOk = __office ? (__hasResearch ? __branchWork.length > 0 : true) : false;\n// --- end branch awareness ---\n\nif (videos.length === 0 || !data.target_brand) {\n  return [{ json: { ...data, office_region: data.office_region || '', branch_verified_work: __branchWork, branch_attribution_ok: __branchAttributionOk, video_url: null, video_title: null, attribution_confirmed: false, should_run_video: false, attribution_reason: 'no_candidate' } }];\n}\n\nconst brandLow = String(data.target_brand || '').toLowerCase();\nconst companyLow = String(data.company_name_clean || '').toLowerCase();\nconst personLow = String(data.person_name || '').toLowerCase();\n\nconst scored = videos.map(v => {\n  let score = 0;\n  const title = String(v.snippet?.title || '').toLowerCase();\n  const desc = String(v.snippet?.description || '').toLowerCase();\n  if (brandLow && title.includes(brandLow)) score += 10;\n  if (companyLow && title.includes(companyLow)) score += 5;\n  if (personLow && (title.includes(personLow) || desc.includes(personLow))) score += 8;\n  const publishedDays = v.snippet?.publishedAt ? (Date.now() - new Date(v.snippet.publishedAt).getTime()) / (1000*60*60*24) : 9999;\n  if (publishedDays < 30) score += 5;\n  else if (publishedDays < 90) score += 3;\n  return { ...v, _score: score, _publishedDays: publishedDays };\n});\n\nscored.sort((a, b) => b._score - a._score);\nconst best = scored[0];\nconst bestTitle = String(best.snippet?.title || '').toLowerCase();\nconst bestDesc = String(best.snippet?.description || '').toLowerCase();\n\n// Attribution: 3 signals, need 2 of 3\nconst sig1 = personLow && (bestTitle.includes(personLow) || bestDesc.includes(personLow));\nconst sharedOnTheirChannels = (data.recent_posts || []).some(p => String(p.text || '').toLowerCase().includes(brandLow));\nconst sig2 = sharedOnTheirChannels;\nconst role = String(data.designation || '').toLowerCase();\nconst sig3 = /director|producer|copywrit|creative|post|editor|vfx/i.test(role);\nconst sigCount = (sig1 ? 1 : 0) + (sig2 ? 1 : 0) + (sig3 ? 1 : 0);\nconst attributionConfirmed = sigCount >= 2;\n\nreturn [{ json: {\n  ...data,\n  video_url: `https://www.youtube.com/watch?v=${best.id?.videoId || ''}`,\n  video_id: best.id?.videoId || '',\n  video_title: best.snippet?.title || '',\n  video_published: best.snippet?.publishedAt || '',\n  office_region: data.office_region || '',\n  branch_verified_work: __branchWork,\n  branch_attribution_ok: __branchAttributionOk,\n  attribution_confirmed: attributionConfirmed && __branchAttributionOk,\n  should_run_video: attributionConfirmed && __branchAttributionOk,\n  attribution_reason: attributionConfirmed ? `${sigCount}/3 signals` : `only ${sigCount}/3 signals`\n} }];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111053",
+      "name": "WF0 Claim · Gemini (Col L)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        11880,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"gemini\",\n  \"estimated_units\": 1\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111054",
+      "name": "Gemini: Column L (text)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        12120,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={{ $json.api_key }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{\n    \"parts\": [{\n      \"text\": \"You are profiling {{ $('Score & Attribution').first().json.person_name }}, who works as {{ $('Score & Attribution').first().json.designation }} at {{ $('Score & Attribution').first().json.company_name_clean }} (specifically their {{ $('Score & Attribution').first().json.office_region || 'unspecified' }} office). BRANCH RULE: only reference campaigns or ads executed by that office, and do NOT credit or compliment work done by other branches of the same company. Branch-verified work you may reference: {{ JSON.stringify(($('Score & Attribution').first().json.branch_verified_work || []).slice(0,8)) }}.\\n\\nWrite a JSON object with two fields:\\n- summary: 100-word factual career snapshot — agencies/prodcos in order from CAREER_HISTORY, notable past credits, apparent craft strengths\\n- observation: 30-50 word peer-tone observation. {{ $('Score & Attribution').first().json.attribution_confirmed ? ('Reference the ad \\\"' + $('Score & Attribution').first().json.video_title + '\\\" briefly') : 'Based only on their career arc — do NOT reference a specific ad since attribution could not be confirmed' }}.\\n\\nObservation rules:\\n- Sound like a Slack message between professionals at the same level\\n- Banned words: stunning, amazing, loved, incredible, great work, phenomenal\\n- No em-dashes\\n- Indian English natural tone\\n- End with ONE small specific note (not a compliment)\\n\\nCAREER HISTORY: {{ JSON.stringify($('Score & Attribution').first().json.experience || []) }}\\nROLE: {{ $('Score & Attribution').first().json.designation }}\\nRECENT POSTS (LinkedIn): {{ JSON.stringify(($('Score & Attribution').first().json.recent_posts || []).slice(0,5).map(p => p.text)) }}\\nINSTAGRAM CAPTIONS: {{ JSON.stringify(($('Score & Attribution').first().json.person_instagram_posts || []).slice(0,5).map(p => p.caption)) }}\"\n    }]\n  }],\n  \"generationConfig\": {\n    \"temperature\": 0.7,\n    \"maxOutputTokens\": 600,\n    \"responseMimeType\": \"application/json\",\n    \"responseSchema\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"summary\": { \"type\": \"string\" },\n        \"observation\": { \"type\": \"string\" }\n      },\n      \"required\": [\"summary\", \"observation\"]\n    }\n  }\n}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111055",
+      "name": "WF0 Commit · Gemini (Col L)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        12360,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Gemini (Col L)').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111056",
+      "name": "Parse Column L",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        12600,
+        820
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const data = $('Score & Attribution').first().json;\nconst gemResp = $('Gemini: Column L (text)').first().json || {};\nconst raw = gemResp.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\n\nlet parsed = { summary: '', observation: '' };\ntry { parsed = JSON.parse(raw); } catch(e) { parsed = { summary: raw.slice(0, 400), observation: '' }; }\n\nconst videoLabel = data.attribution_confirmed ? (data.video_title || 'recent project') : 'career trajectory only — no specific ad attributed';\nconst columnL = `WORK SUMMARY:\\n${parsed.summary || ''}\\n\\nPEER OBSERVATION (${videoLabel}):\\n${parsed.observation || ''}`;\n\nconst sourcesUsed = { summary: 'linkedin+experience', observation: data.attribution_confirmed ? 'linkedin+youtube' : 'linkedin_history' };\nconst flags = data.attribution_confirmed ? '' : 'observation_skipped_low_attribution';\n\nreturn [{ json: { ...data, column_L: columnL, col_L_summary: parsed.summary || '', col_L_observation: parsed.observation || '', sources_used_partial: sourcesUsed, flags_partial: flags } }];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111057",
+      "name": "Fetch Company /work",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        12840,
+        820
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Score & Attribution').first().json.company_website }}/work",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111058",
+      "name": "WF0 Claim · YouTube (Company)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        13080,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"youtube\",\n  \"estimated_units\": 100\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111059",
+      "name": "YouTube Search (Company Ads)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        13320,
+        820
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://www.googleapis.com/youtube/v3/search?part=snippet&q={{ encodeURIComponent($('Score & Attribution').first().json.company_name_clean + ' ad ' + new Date().getFullYear()) }}&maxResults=5&order=date&type=video&key={{ $json.api_key }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111060",
+      "name": "WF0 Commit · YouTube (Company)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        13560,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · YouTube (Company)').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111061",
+      "name": "AFAQs Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        13800,
+        820
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://www.afaqs.com/search?q={{ encodeURIComponent($('Score & Attribution').first().json.company_name_clean) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111062",
+      "name": "Merge Company Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        14040,
+        820
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const __sa = ($('Score & Attribution').first() && $('Score & Attribution').first().json) || {};\nconst __research = ($('Research Company Work (Sub-WF)').first() && $('Research Company Work (Sub-WF)').first().json) || {};\nconst office_region = __sa.office_region || '';\nconst branch_work = __sa.branch_verified_work || [];\nconst branch_work_titles = branch_work.map(w => (w.brand ? w.brand + ' - ' : '') + (w.title || w.description || w.work || '')).filter(Boolean).slice(0, 10);\nconst branch_summary = __research.branch_summary || __research.summary || '';\nconst branch_attribution_ok = !!__sa.branch_attribution_ok;\nconst portfolio = String($('Fetch Company /work').first().json.data || $('Fetch Company /work').first().json.body || '').slice(0, 3000);\nconst youtube = ($('YouTube Search (Company Ads)').first().json || {}).items || [];\nconst afaqs = String($('AFAQs Search').first().json.data || $('AFAQs Search').first().json.body || '').slice(0, 3000);\n\nconst pitchWinKeywords = ['wins', 'bags', 'aor', 'appointed', 'creative mandate', 'awarded'];\nconst awardKeywords = ['gold', 'silver', 'bronze', 'shortlist', 'cannes', 'goafest', 'kyoorius', 'abby'];\nconst combinedText = (portfolio + ' ' + afaqs).toLowerCase();\nconst hasPitchWin = pitchWinKeywords.some(k => combinedText.includes(k));\nconst hasAward = awardKeywords.some(k => combinedText.includes(k));\nconst awardLevel = awardKeywords.find(k => combinedText.includes(k)) || null;\n\nreturn [{ json: {\n  portfolio_excerpt: portfolio.slice(0, 1500),\n  youtube_titles: youtube.slice(0, 5).map(v => v.snippet?.title || ''),\n  afaqs_excerpt: afaqs.slice(0, 1500),\n  has_recent_pitch_win: hasPitchWin,\n  has_recent_award: hasAward,\n  award_level: awardLevel,\n  office_region,\n  branch_work_titles,\n  branch_summary,\n  branch_attribution_ok\n} }];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111063",
+      "name": "WF0 Claim · Gemini (Col M)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        14280,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"gemini\",\n  \"estimated_units\": 1\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111064",
+      "name": "Gemini: Column M",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        14520,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={{ $json.api_key }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{\n    \"parts\": [{\n      \"text\": \"Generate a 120-word company snapshot for {{ $('Parse Column L').first().json.company_name_clean }} ({{ $('Parse Column L').first().json.company_type }}) - specifically the {{ $('Parse Column L').first().json.office_region || 'unspecified' }} office/branch. BRANCH RULE: describe ONLY work executed by that office; if the data shows work by other branches of the same group, attribute it explicitly to that other branch and do NOT present it as this office's work. Branch-verified work: {{ JSON.stringify(($('Merge Company Data').first().json.branch_work_titles || [])) }}.\\n\\nCover:\\n1. Last 90 days of public ad work (brands, categories, stylistic patterns visible from data below)\\n2. Any pitch wins / new account announcements\\n3. Any awards from last 12 months with award level\\n\\nTone: trade-press neutral. Bullet-free prose. No hype words. No 'is a leading agency' phrasing.\\n\\nDATA:\\nWebsite portfolio excerpt: {{ JSON.stringify($('Merge Company Data').first().json.portfolio_excerpt) }}\\nRecent YouTube uploads: {{ JSON.stringify($('Merge Company Data').first().json.youtube_titles) }}\\nAFAQs news excerpt: {{ JSON.stringify($('Merge Company Data').first().json.afaqs_excerpt) }}\\nPitch win detected: {{ $('Merge Company Data').first().json.has_recent_pitch_win }}\\nAward detected: {{ $('Merge Company Data').first().json.has_recent_award }} (level: {{ $('Merge Company Data').first().json.award_level }})\\n\\nReturn JSON with one field 'snapshot' containing the 120-word prose.\"\n    }]\n  }],\n  \"generationConfig\": {\n    \"temperature\": 0.6,\n    \"maxOutputTokens\": 400,\n    \"responseMimeType\": \"application/json\",\n    \"responseSchema\": {\n      \"type\": \"object\",\n      \"properties\": { \"snapshot\": { \"type\": \"string\" } },\n      \"required\": [\"snapshot\"]\n    }\n  }\n}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111065",
+      "name": "WF0 Commit · Gemini (Col M)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        14760,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Gemini (Col M)').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111066",
+      "name": "Parse Column M",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        15000,
+        820
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const data = $('Parse Column L').first().json;\nconst gem = $('Gemini: Column M').first().json || {};\nconst raw = gem.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet parsed = { snapshot: '' };\ntry { parsed = JSON.parse(raw); } catch(e) { parsed = { snapshot: raw.slice(0, 800) }; }\n\nconst mergedCompany = $('Merge Company Data').first().json;\n\nreturn [{ json: {\n  ...data,\n  column_M: parsed.snapshot,\n  has_recent_pitch_win: mergedCompany.has_recent_pitch_win,\n  has_recent_award: mergedCompany.has_recent_award,\n  award_level: mergedCompany.award_level\n} }];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111067",
+      "name": "WF0 Claim · Gemini (Col Q)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        15240,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"gemini\",\n  \"estimated_units\": 1\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111068",
+      "name": "Gemini: Column Q (Cold-Call Brief)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        15480,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={{ $json.api_key }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{\n    \"parts\": [{\n      \"text\": \"Generate a 5-bullet cold-call prep brief for {{ $('Parse Column M').first().json.person_name }}, {{ $('Parse Column M').first().json.designation }} at {{ $('Parse Column M').first().json.company_name_clean }} ({{ $('Parse Column M').first().json.office_region || '' }} office). Only reference work done by this person's own office or branch, never another branch's work.\\n\\nFormat: exactly 5 bullets, each ≤15 words, no headers.\\n\\nBullet 1: Their role + 1 thing they're known for (from career history)\\nBullet 2: One specific recent project of theirs to reference\\nBullet 3: One specific peer-level craft observation (extract from work summary)\\nBullet 4: Pain-led pitch angle - open on their most credible recent VFX/CG pain (Evident first, else Likely; never Possibility; never assert an unsourced pain as fact) and how Resonance VFX/CG/AI services can help\\nBullet 5: Best opening line for the call (NOT 'how are you' — something specific)\\n\\nDATA:\\nPersonal work summary: {{ JSON.stringify($('Parse Column M').first().json.column_L) }}\\nCompany recent work: {{ JSON.stringify($('Parse Column M').first().json.column_M) }}\\nVFX/CG partner or in-house: {{ JSON.stringify($('VFX/CG Ready').first().json.VFX_CG_Partner_Or_Inhouse) }}\\nPain (Evident): {{ JSON.stringify($('VFX/CG Ready').first().json.Pain_Evident) }}\\nPain (Likely): {{ JSON.stringify($('VFX/CG Ready').first().json.Pain_Likely) }}\\n\\nReturn JSON with one field 'bullets' (array of 5 strings).\"\n    }]\n  }],\n  \"generationConfig\": {\n    \"temperature\": 0.6,\n    \"maxOutputTokens\": 400,\n    \"responseMimeType\": \"application/json\",\n    \"responseSchema\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"bullets\": { \"type\": \"array\", \"items\": { \"type\": \"string\" }, \"minItems\": 4, \"maxItems\": 5 }\n      },\n      \"required\": [\"bullets\"]\n    }\n  }\n}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111069",
+      "name": "WF0 Commit · Gemini (Col Q)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        15720,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Gemini (Col Q)').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111070",
+      "name": "Parse Q + Compute Signal Score + Sources",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        15960,
+        820
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const data = $('Parse Column M').first().json;\nconst gem = $('Gemini: Column Q (Cold-Call Brief)').first().json || {};\nconst raw = gem.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet parsed = { bullets: [] };\ntry { parsed = JSON.parse(raw); } catch(e) { parsed = { bullets: [raw.slice(0, 400)] }; }\nconst column_Q = (parsed.bullets || []).map((b, i) => `${i+1}. ${b}`).join('\\n');\n\n// Signal Score\nlet score = 0;\nif (data.has_recent_pitch_win) score += 30;\nif (data.has_recent_award) {\n  const m = String(data.award_level || '').toLowerCase();\n  if (m.includes('gold')) score += 20;\n  else if (m.includes('silver')) score += 15;\n  else if (m.includes('bronze') || m.includes('shortlist')) score += 10;\n  else score += 8;\n}\nconst role = String(data.designation || '').toLowerCase();\nif (/ecd|executive creative|head of|chief creative|cco/i.test(role)) score += 15;\nelse if (/creative director|executive producer|production head/i.test(role)) score += 12;\nelse if (/producer|^cd|agency producer/i.test(role)) score += 8;\nif (data.phone_final) score += 5;\nif (data.email_work_final || data.email_personal_final) score += 5;\nif (String(data.location || '').toLowerCase().includes('mumbai')) score += 10;\nscore = Math.min(score, 100);\n\n// Multi-source fallback flag\nconst now = Date.now();\nconst lastPostMs = data.last_post_date ? new Date(data.last_post_date).getTime() : 0;\nconst sixtyDaysAgo = now - (60 * 24 * 60 * 60 * 1000);\nconst inactiveOnLi = !lastPostMs || lastPostMs < sixtyDaysAgo;\nconst hasIg = (data.person_instagram_posts || []).length > 0;\n\nconst sourcesUsed = {\n  summary: inactiveOnLi && hasIg ? 'instagram+website' : 'linkedin+experience',\n  observation: data.attribution_confirmed ? 'linkedin+youtube' : 'linkedin_history',\n  company: 'website+youtube+afaqs',\n  phone: data.phone_lusha ? 'lusha' : (data.phone_apollo ? 'apollo' : 'none'),\n  email: data.email_work_final ? (data.work_email_from_li ? 'linkedin' : (data.email_work_guessed ? 'millionverifier' : 'apollo')) : 'none'\n};\n\nconst flags = [];\nif (!data.attribution_confirmed) flags.push('observation_skipped_low_attribution');\nif (inactiveOnLi) flags.push('inactive_on_linkedin');\nif (!data.email_work_final && !data.email_personal_final) flags.push('no_email');\nif (!data.phone_final) flags.push('no_phone');\nconst __legacy = ($('Legacy Match & Decide').first() && $('Legacy Match & Decide').first().json) || {};\nif (__legacy.legacy_matched && __legacy.legacy_decision === 'incomplete') flags.push('from_legacy_bde');\n\nreturn [{ json: {\n  ...data,\n  column_Q,\n  signal_score: score,\n  sources_used: sourcesUsed,\n  flags: flags.join(',')\n} }];"
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111071",
+      "name": "Build Master_Leads Row",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        16200,
+        820
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ml-A",
+              "name": "Company_Name",
+              "type": "string",
+              "value": "={{ $json.company_name_clean }}"
+            },
+            {
+              "id": "ml-B",
+              "name": "Company_Type",
+              "type": "string",
+              "value": "={{ $json.company_type }}"
+            },
+            {
+              "id": "ml-C",
+              "name": "Person_Name",
+              "type": "string",
+              "value": "={{ $json.person_name }}"
+            },
+            {
+              "id": "ml-D",
+              "name": "Designation",
+              "type": "string",
+              "value": "={{ $json.designation }}"
+            },
+            {
+              "id": "ml-E",
+              "name": "LinkedIn_URL",
+              "type": "string",
+              "value": "={{ $json.linkedin_url }}"
+            },
+            {
+              "id": "ml-F",
+              "name": "Email_Personal",
+              "type": "string",
+              "value": "={{ $json.email_personal_final || '' }}"
+            },
+            {
+              "id": "ml-G",
+              "name": "Email_Work",
+              "type": "string",
+              "value": "={{ $json.email_work_final || '' }}"
+            },
+            {
+              "id": "ml-H",
+              "name": "Phone_WhatsApp",
+              "type": "string",
+              "value": "={{ $json.phone_final || '' }}"
+            },
+            {
+              "id": "ml-I",
+              "name": "Location",
+              "type": "string",
+              "value": "={{ $json.location || '' }}"
+            },
+            {
+              "id": "ml-K",
+              "name": "Person_ID",
+              "type": "string",
+              "value": "={{ $json.person_id }}"
+            },
+            {
+              "id": "ml-L",
+              "name": "Personal_Work_Summary",
+              "type": "string",
+              "value": "={{ $json.column_L }}"
+            },
+            {
+              "id": "ml-M",
+              "name": "Company_Recent_Work",
+              "type": "string",
+              "value": "={{ $json.column_M }}"
+            },
+            {
+              "id": "ml-Q",
+              "name": "Cold_Call_Prep_Brief",
+              "type": "string",
+              "value": "={{ $json.column_Q }}"
+            },
+            {
+              "id": "ml-R",
+              "name": "Signal_Score",
+              "type": "number",
+              "value": "={{ $json.signal_score }}"
+            },
+            {
+              "id": "ml-S",
+              "name": "Last_Updated",
+              "type": "string",
+              "value": "={{ new Date().toISOString() }}"
+            },
+            {
+              "id": "ml-T",
+              "name": "Touch_Status",
+              "type": "string",
+              "value": "empty"
+            },
+            {
+              "id": "ml-U",
+              "name": "Flags",
+              "type": "string",
+              "value": "={{ $json.flags || '' }}"
+            },
+            {
+              "id": "ml-V",
+              "name": "Cooldown_Until",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "ml-W",
+              "name": "Last_Post_Date",
+              "type": "string",
+              "value": "={{ $json.last_post_date || '' }}"
+            },
+            {
+              "id": "ml-X",
+              "name": "Sources_Used",
+              "type": "string",
+              "value": "={{ JSON.stringify($json.sources_used || {}) }}"
+            },
+            {
+              "id": "ml-vfx1",
+              "name": "VFX_CG_Partner_Or_Inhouse",
+              "type": "string",
+              "value": "={{ $json.VFX_CG_Partner_Or_Inhouse || '' }}"
+            },
+            {
+              "id": "ml-vfx2",
+              "name": "Pain_Evident",
+              "type": "string",
+              "value": "={{ $json.Pain_Evident || '' }}"
+            },
+            {
+              "id": "ml-vfx3",
+              "name": "Pain_Likely",
+              "type": "string",
+              "value": "={{ $json.Pain_Likely || '' }}"
+            },
+            {
+              "id": "ml-vfx4",
+              "name": "Pain_Possible",
+              "type": "string",
+              "value": "={{ $json.Pain_Possible || '' }}"
+            },
+            {
+              "id": "ml-vfx5",
+              "name": "VFX_CG_Sources",
+              "type": "string",
+              "value": "={{ $json.VFX_CG_Sources || '' }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111072",
+      "name": "Write Master_Leads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        16440,
+        820
+      ],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Master_Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Company_Name": "={{ $json.Company_Name }}",
+            "Company_Type": "={{ $json.Company_Type }}",
+            "Person_Name": "={{ $json.Person_Name }}",
+            "Designation": "={{ $json.Designation }}",
+            "LinkedIn_URL": "={{ $json.LinkedIn_URL }}",
+            "Email_Personal": "={{ $json.Email_Personal }}",
+            "Email_Work": "={{ $json.Email_Work }}",
+            "Phone_WhatsApp": "={{ $json.Phone_WhatsApp }}",
+            "Location": "={{ $json.Location }}",
+            "Person_ID": "={{ $json.Person_ID }}",
+            "Personal_Work_Summary": "={{ $json.Personal_Work_Summary }}",
+            "Company_Recent_Work": "={{ $json.Company_Recent_Work }}",
+            "Cold_Call_Prep_Brief": "={{ $json.Cold_Call_Prep_Brief }}",
+            "Signal_Score": "={{ $json.Signal_Score }}",
+            "Last_Updated": "={{ $json.Last_Updated }}",
+            "Touch_Status": "={{ $json.Touch_Status }}",
+            "Flags": "={{ $json.Flags }}",
+            "Cooldown_Until": "={{ $json.Cooldown_Until }}",
+            "Last_Post_Date": "={{ $json.Last_Post_Date }}",
+            "Sources_Used": "={{ $json.Sources_Used }}",
+            "VFX_CG_Partner_Or_Inhouse": "={{ $json.VFX_CG_Partner_Or_Inhouse }}",
+            "Pain_Evident": "={{ $json.Pain_Evident }}",
+            "Pain_Likely": "={{ $json.Pain_Likely }}",
+            "Pain_Possible": "={{ $json.Pain_Possible }}",
+            "VFX_CG_Sources": "={{ $json.VFX_CG_Sources }}"
+          },
+          "matchingColumns": [
+            "Person_ID"
+          ],
+          "schema": [
+            {
+              "id": "Person_ID",
+              "displayName": "Person_ID",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "SDg7dl2pZyYOfRen",
+          "name": "Google Sheets (Resonance BD)"
+        }
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111073",
+      "name": "Log Touch_History",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        16680,
+        820
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_LOGS_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Touch_History",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Touch_ID": "={{ 'touch_' + Date.now() + '_' + Math.random().toString(36).slice(2,10) }}",
+            "Person_ID": "={{ $('Build Master_Leads Row').first().json.Person_ID }}",
+            "Person_Name": "={{ $('Build Master_Leads Row').first().json.Person_Name }}",
+            "Date": "={{ new Date().toISOString() }}",
+            "Channel": "data_enrichment",
+            "Direction": "internal",
+            "Content_Summary": "=Initial enrichment (signal_score={{ $('Build Master_Leads Row').first().json.Signal_Score }})",
+            "Outcome": "",
+            "Workflow_Source": "WF1"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Touch_ID",
+              "displayName": "Touch_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Person_ID",
+              "displayName": "Person_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Person_Name",
+              "displayName": "Person_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Date",
+              "displayName": "Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Channel",
+              "displayName": "Channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Direction",
+              "displayName": "Direction",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Content_Summary",
+              "displayName": "Content_Summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Outcome",
+              "displayName": "Outcome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Workflow_Source",
+              "displayName": "Workflow_Source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "SDg7dl2pZyYOfRen",
+          "name": "Google Sheets (Resonance BD)"
+        }
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111074",
+      "name": "Mark Companies_Input Processed",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3960,
+        200
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Companies_Input",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Company_Name": "={{ $('Normalize Company').first().json.company_name_raw }}",
+            "Status": "processed",
+            "Date_Processed": "={{ new Date().toISOString() }}"
+          },
+          "matchingColumns": [
+            "Company_Name"
+          ],
+          "schema": [
+            {
+              "id": "Company_Name",
+              "displayName": "Company_Name",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Date_Processed",
+              "displayName": "Date_Processed",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "SDg7dl2pZyYOfRen",
+          "name": "Google Sheets (Resonance BD)"
+        }
+      }
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111075",
+      "name": "Telegram · WF1 Done",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4200,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $env.TELEGRAM_OPERATOR_CHAT_ID }}\",\n  \"parse_mode\": \"HTML\",\n  \"text\": \"✅ <b>WF1 done for {{ $('Normalize Company').first().json.company_name_raw }}</b>\\n\\nCheck Master_Leads for new rows.\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "16beb755-6a54-4e9a-bbaf-9e3fa362db69",
+      "name": "Read Legacy BDE",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3720,
+        940
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_LEGACY_BDE_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gid=0",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/<<PASTE_LEGACY_BDE_WORKBOOK_ID>>/edit#gid=0",
+          "cachedResultName": "Legacy_BDE"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "SDg7dl2pZyYOfRen",
+          "name": "Google Sheets (Resonance BD)"
+        }
+      }
+    },
+    {
+      "id": "07afa7f4-ce1c-4f27-8623-7e8db32b198e",
+      "name": "Legacy Match & Decide",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3960,
+        940
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const person = $('Generate Person_ID').first().json;\nconst rawRows = $input.all().map(i => i.json || {});\n\nconst INTERNAL = ['person_id','company_name_clean','company_name_raw','company_domain','email_pattern','linkedin_url','skip_person'];\nconst legacyRows = rawRows.filter(r => {\n  const keys = Object.keys(r);\n  if (keys.length === 0) return false;\n  return !INTERNAL.some(k => k in r);\n});\n\nconst norm = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();\nconst normUrl = u => String(u == null ? '' : u).toLowerCase().replace(/^https?:\\/\\//,'').replace(/^www\\./,'').split('?')[0].replace(/\\/+$/,'').trim();\nconst tokens = s => norm(s).split(' ').filter(Boolean);\n\nfunction pick(row, kind){\n  const keys = Object.keys(row);\n  const find = (re, anti) => keys.find(k => { const lk = k.toLowerCase(); return re.test(lk) && !(anti && anti.test(lk)); });\n  let key;\n  if (kind==='name')     key = find(/(person|full|contact|lead|prospect|candidate)[ _-]*name|^name$|^names$/, /company|org|firm|brand|account/) || find(/\\bname\\b/, /company|org|firm|brand|account/);\n  else if (kind==='company')  key = find(/company|organi[sz]ation|\\borg\\b|firm|agency|employer|brand|account/);\n  else if (kind==='linkedin') key = find(/linked ?in|li[ _-]*url|profile[ _-]*url|li[ _-]*profile/);\n  else if (kind==='email')    key = find(/e[ _-]?mail/);\n  else if (kind==='phone')    key = find(/phone|mobile|whats ?app|contact ?number|\\bcell\\b|\\btel\\b|telephone/);\n  return key ? row[key] : '';\n}\nfunction pickAll(row, re){\n  const out = {};\n  for (const k of Object.keys(row)) if (re.test(k.toLowerCase())) out[k] = row[k];\n  return out;\n}\n\nconst pName = norm(person.person_name);\nconst pTok  = tokens(person.person_name);\nconst pComp = norm(person.company_name_clean || person.company_name_raw);\nconst pLi   = normUrl(person.linkedin_url);\n\nlet best = null;\nfor (const row of legacyRows){\n  const lName = pick(row,'name'), lComp = pick(row,'company'), lLi = pick(row,'linkedin');\n  let nameMatch = false;\n  if (pName && norm(lName) && pTok.length){\n    const lTok = tokens(lName);\n    if (lTok.length){ const f = pTok[0], l = pTok[pTok.length-1]; nameMatch = lTok.includes(f) && lTok.includes(l); }\n  }\n  const compMatch = !!(pComp && norm(lComp)) && (norm(lComp).includes(pComp) || pComp.includes(norm(lComp)));\n  const liMatch   = !!(pLi && normUrl(lLi)) && normUrl(lLi) === pLi;\n  const score = (nameMatch?1:0) + (compMatch?1:0) + (liMatch?1:0);\n  if (score >= 2){\n    const email = String(pick(row,'email')||'').trim();\n    const phone = String(pick(row,'phone')||'').trim();\n    const statusCols = pickAll(row, /status|stage|touch|outcome|disposition|result|response|reply|sentiment/);\n    const dateCols   = pickAll(row, /date|time|updated|contacted|timestamp|\\blast\\b|follow|reached/);\n    const cand = { score, basis:[nameMatch?'name':null,compMatch?'company':null,liMatch?'linkedin':null].filter(Boolean).join('+'), has_email:!!email, has_phone:!!phone, statusCols, dateCols };\n    if (!best || cand.score > best.score) best = cand;\n  }\n}\n\nconst KNOWN = ['empty','drafted','drafted_awaiting_operator','sent','replied','emailed','lapsed','whatsapp','call','loose_lead','cooldown_company','cooldown_quiet_time','skipped_negative_signal','skipped_low_quality','skipped_by_operator','priority_reach_out'];\nlet decision='none', carryover={}, carryStatus='', carryTimestamp='', basis='', touchMapped='';\nif (best){\n  basis = best.basis;\n  decision = (best.has_email && best.has_phone) ? 'skip' : 'incomplete';\n  carryover = Object.assign({}, best.statusCols, best.dateCols);\n  const sVals = Object.values(best.statusCols).filter(v => String(v||'').trim());\n  const dVals = Object.values(best.dateCols).filter(v => String(v||'').trim());\n  carryStatus = sVals.length ? String(sVals[0]) : '';\n  carryTimestamp = dVals.length ? String(dVals[0]) : '';\n  const cs = norm(carryStatus).replace(/ /g,'_');\n  if (cs){\n    if (KNOWN.indexOf(cs) !== -1) touchMapped = cs;\n    else if (/replied|responded|response/.test(cs)) touchMapped = 'replied';\n    else if (/email/.test(cs)) touchMapped = 'emailed';\n    else if (/whats/.test(cs)) touchMapped = 'whatsapp';\n    else if (/call/.test(cs)) touchMapped = 'call';\n    else if (/sent|contacted|reached|outreach/.test(cs)) touchMapped = 'sent';\n    else touchMapped = '';\n  }\n}\n\nreturn [{ json: {\n  ...person,\n  legacy_decision: decision,\n  legacy_matched: !!best,\n  legacy_match_basis: basis,\n  legacy_carryover: carryover,\n  legacy_carryover_status: carryStatus,\n  legacy_carryover_timestamp: carryTimestamp,\n  legacy_touch_status_mapped: touchMapped\n} }];"
+      }
+    },
+    {
+      "id": "0e27fb60-338f-431b-afe1-8deca74c6f6a",
+      "name": "Legacy: Already Complete?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4200,
+        940
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-legacy-skip",
+              "leftValue": "={{ $json.legacy_decision }}",
+              "rightValue": "skip",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "681008da-7336-4fdd-ae3b-7c3e2d1d4422",
+      "name": "Resolve Office Region",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        10560,
+        820
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const d = $input.first().json;\nconst CITIES = ['mumbai','navi mumbai','delhi','new delhi','gurgaon','gurugram','noida','bangalore','bengaluru','chennai','hyderabad','pune','kolkata','ahmedabad','kochi','cochin','jaipur','chandigarh','goa','indore','lucknow'];\nfunction findCity(text){\n  const t = String(text||'').toLowerCase();\n  for (const c of CITIES) if (t.indexOf(c) !== -1) return c;\n  return '';\n}\nlet region = findCity(d.location);\nlet basis = region ? 'profile_location' : '';\nif (!region){\n  const exp = d.experience || [];\n  const comp = String(d.company_name_clean||'').toLowerCase().split(' ')[0];\n  for (const e of exp){\n    const ec = String(e.company||'').toLowerCase();\n    if (comp && ec.indexOf(comp) !== -1){\n      const c = findCity(e.location || e.duration || '');\n      if (c){ region = c; basis = 'experience_entry'; break; }\n    }\n  }\n}\nconst CANON = { 'new delhi':'delhi','gurgaon':'gurugram','bengaluru':'bangalore','cochin':'kochi','navi mumbai':'mumbai' };\nif (region && CANON[region]) region = CANON[region];\nconst office_region = region ? region.replace(/\\b\\w/g, m => m.toUpperCase()) : '';\nreturn [{ json: { ...d, office_region, office_region_basis: basis, office_region_confidence: region ? (basis === 'profile_location' ? 'high' : 'medium') : 'unknown' } }];"
+      }
+    },
+    {
+      "id": "c8008632-4dc5-4c38-b9ce-1d0dd78a370d",
+      "name": "Research Company Work (Sub-WF)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        11040,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/company-work-research",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"company_name\": \"{{ $('Resolve Office Region').first().json.company_name_clean }}\",\n  \"office_region\": \"{{ $('Resolve Office Region').first().json.office_region }}\",\n  \"person_name\": \"{{ $('Resolve Office Region').first().json.person_name }}\",\n  \"designation\": \"{{ $('Resolve Office Region').first().json.designation }}\",\n  \"brand_candidate\": \"{{ $('Identify Target Ad').first().json.target_brand || '' }}\"\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "aabf6d05-f1c4-4e47-a48e-4af08f57b3a7",
+      "name": "README · Legacy + Branch logic",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3560,
+        1240
+      ],
+      "parameters": {
+        "content": "## Legacy-BDE dedup + Branch-aware enrichment (added)\n\n**Legacy dedup** (Read Legacy BDE → Legacy Match & Decide → Legacy: Already Complete?)\n- Reads your old/manual BDE sheet (PASTE_LEGACY_BDE_WORKBOOK_ID, first tab). Header row MUST be row 1. Column order and names are free; the matcher finds name/company/linkedin/email/phone/status/date columns by header keywords.\n- Match = any 2 of 3 of {name, company, LinkedIn}. Match + email AND phone present -> SKIP. Match but missing either -> enrich anyway, carry legacy status+timestamps verbatim into Legacy_Carryover (col N), map status into Touch_Status only if known, tag Flags with from_legacy_bde. Last_Updated stays the real enrichment time.\n\n**Branch awareness** (Resolve Office Region + Research Company Work)\n- Detects the person's office city -> Office_Region (col J). Calls the news workflow /webhook/company-work-research for branch-attributed work. Gemini Col L/M/Q credit ONLY this office's work, never another branch's. Needs the news workflow deployed + WF0_BASE_URL set.",
+        "width": 720,
+        "height": 340,
+        "color": 6
+      }
+    },
+    {
+      "id": "a1c2e3f4-0001-4a01-8b01-000000000001",
+      "name": "VFX/CG Cache Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        15080,
+        1120
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const item = $('Parse Column M').first().json;\nconst company = $('Normalize Company').first().json;\nconst domain = String(company.company_domain || company.company_name_clean || 'unknown').toLowerCase().trim();\nconst store = $getWorkflowStaticData('global');\nstore.vfxcg = store.vfxcg || {};\nconst ttl = 7*24*60*60*1000;\nconst hit = store.vfxcg[domain] && (Date.now() - (store.vfxcg[domain].cached_at||0) < ttl);\nreturn [{ json: Object.assign({}, item, { vfxcg_domain: domain, vfxcg_cache_hit: !!hit, vfxcg_cached_payload: hit ? store.vfxcg[domain].payload : null }) }];"
+      }
+    },
+    {
+      "id": "a1c2e3f4-0002-4a02-8b02-000000000002",
+      "name": "IF · VFX/CG Cached?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        15320,
+        1120
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-vfxcg-cache",
+              "leftValue": "={{ $json.vfxcg_cache_hit }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a1c2e3f4-0003-4a03-8b03-000000000003",
+      "name": "VFX/CG Use Cached",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        15560,
+        1000
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const item = $input.first().json;\nconst c = item.vfxcg_cached_payload || {};\nreturn [{ json: Object.assign({}, item, {\n  VFX_CG_Partner_Or_Inhouse: c.VFX_CG_Partner_Or_Inhouse || '',\n  Pain_Evident: c.Pain_Evident || '',\n  Pain_Likely: c.Pain_Likely || '',\n  Pain_Possible: c.Pain_Possible || '',\n  VFX_CG_Sources: c.VFX_CG_Sources || ''\n}) }];"
+      }
+    },
+    {
+      "id": "a1c2e3f4-0004-4a04-8b04-000000000004",
+      "name": "WF0 Claim · Gemini (Research)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        15560,
+        1240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"service_name\": \"gemini\", \"estimated_units\": 1 }",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a1c2e3f4-0005-4a05-8b05-000000000005",
+      "name": "Gemini: VFX/CG Grounded Research",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        15800,
+        1240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={{ $json.api_key }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: 'Research ' + ($('Normalize Company').first().json.company_name_clean||'') + ' (' + ($('Normalize Company').first().json.company_type||'') + '), an Indian advertising or production company, for VFX and CG buying signals from the LAST 6 MONTHS. Use Google Search. For EACH item below give a short evidence quote, the source URL, and the date. A) JOB POSTINGS: search site:linkedin.com/jobs, their careers page, and naukri.com for openings in VFX, CGI, compositing, 3D, motion design, animation or post-production (note if multiple, urgent, or freelance). B) REVIEWS: ambitionbox.com and glassdoor reviews that mention crunch, revisions, deadlines or quality specifically on the post-production or VFX team. C) VENDOR CREDITS: which outside VFX, CGI or post studio was credited on each of their last few campaigns (note if it changes each time). D) IN-HOUSE: whether they have their own VFX, CG, animation or post department. E) OTHER: recent producer or team posts about crunch or reshoots, a stale showreel, or award absence versus peers. Report only what you actually find, with real URLs and dates. If a category has nothing, say not found. Do not invent specifics.' }] }], generationConfig: { temperature: 0.3, maxOutputTokens: 1500 }, tools: [{ google_search: {} }] }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a1c2e3f4-0006-4a06-8b06-000000000006",
+      "name": "WF0 Commit · Gemini (Research)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        16040,
+        1240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"txn_id\": \"{{ $('WF0 Claim · Gemini (Research)').first().json.txn_id }}\" }",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a1c2e3f4-0007-4a07-8b07-000000000007",
+      "name": "WF0 Claim · Anthropic",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        16280,
+        1240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"service_name\": \"anthropic\", \"estimated_units\": 1 }",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a1c2e3f4-0008-4a08-8b08-000000000008",
+      "name": "Claude: VFX/CG 3-Tier Analysis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        16520,
+        1240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $json.api_key }}"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'claude-sonnet-4-6', max_tokens: 1500, temperature: 0.2, system: 'You are a B2B research analyst preparing cold-call notes for a VFX and CG studio. You separate verifiable fact from inference and never state an unsourced claim as fact. Output ONLY valid JSON with no markdown fences.', messages: [{ role: 'user', content: 'Company: ' + ($('Normalize Company').first().json.company_name_clean||'') + '.\\n\\nALLOWED SOURCES (you may cite ONLY these urls):\\n' + JSON.stringify($('Normalize Signals').first().json.vfxcg_allowed_sources||[]) + '\\n\\nWEB RESEARCH TEXT:\\n' + ($('Normalize Signals').first().json.vfxcg_prose||'none found') + '\\n\\nWEBSITE PORTFOLIO:\\n' + ($('Merge Company Data').first().json.portfolio_excerpt||'') + '\\n\\nAFAQS:\\n' + ($('Merge Company Data').first().json.afaqs_excerpt||'') + '\\n\\nJOB POSTING SIGNALS (events, map to pain_likely or pain_possible, never pain_evident):\\n' + JSON.stringify($('Normalize Signals').first().json.vfxcg_job_signals||[]) + '\\n\\nReturn ONLY a JSON object with keys: partner_or_inhouse (string), pain_evident (array of objects each with text, evidence_quote, source_url, date), pain_likely (array of the same object shape with source_url possibly null), pain_possible (array of short strings). RULES: 1) pain_evident ONLY when a source states the pain almost word for word - evidence_quote MUST be an exact phrase copied from the WEB RESEARCH TEXT, and source_url MUST be one of the ALLOWED SOURCES urls. 2) Job postings, hiring and vendor-churn are events, not statements of pain - put those under pain_likely or pain_possible, NEVER pain_evident. 3) Put a pain in pain_likely only if at least two independent signals support it, otherwise pain_possible. 4) Only the last 3 to 6 months; a workplace review counts only if it is about the VFX, CG or post-production team. 5) Never invent urls or quotes; empty arrays are expected and fine. partner_or_inhouse: name BOTH an outside studio AND an in-house department if both exist; if unknown use the text No VFX or CG partner or in-house info found.' }] }) }}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a1c2e3f4-0009-4a09-8b09-000000000009",
+      "name": "WF0 Commit · Anthropic",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        16760,
+        1240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"txn_id\": \"{{ $('WF0 Claim · Anthropic').first().json.txn_id }}\" }",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a1c2e3f4-0010-4a10-8b10-000000000010",
+      "name": "Parse VFX/CG",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        17000,
+        1240
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const item = $('Normalize Signals').first().json;\nconst corpus = String(item.vfxcg_corpus||'');\nconst allowed = (item.vfxcg_allowed_sources||[]).map(function(s){ return String((s&&s.url)||'').toLowerCase().trim(); });\nconst resp = $('Claude: VFX/CG 3-Tier Analysis').first().json || {};\nlet raw=''; try { raw=(resp.content && resp.content[0] && resp.content[0].text)||''; } catch(e){ raw=''; }\nraw=String(raw).trim(); if (raw.indexOf('```')!==-1){ raw=raw.replace(/```json/gi,'').replace(/```/g,'').trim(); }\nlet p={partner_or_inhouse:'',pain_evident:[],pain_likely:[],pain_possible:[]}; try{ p=Object.assign(p,JSON.parse(raw)); }catch(e){}\nconst norm=function(s){ return String(s||'').toLowerCase().replace(/\\s+/g,' ').trim(); };\nconst corpusN=norm(corpus);\nfunction quoteOk(q){ var n=norm(q); if(n.length<6) return false; return corpusN.indexOf(n.slice(0,Math.min(n.length,80)))!==-1; }\nfunction srcOk(u){ return allowed.indexOf(String(u||'').toLowerCase().trim())!==-1; }\nconst evArr=Array.isArray(p.pain_evident)?p.pain_evident:[];\nconst evidentOk=evArr.filter(function(x){ return x && x.evidence_quote && quoteOk(x.evidence_quote) && srcOk(x.source_url); });\nconst evidentBad=evArr.filter(function(x){ return !(x && x.evidence_quote && quoteOk(x.evidence_quote) && srcOk(x.source_url)); });\nconst likelyAll=(Array.isArray(p.pain_likely)?p.pain_likely:[]).concat(evidentBad);\nconst possible=Array.isArray(p.pain_possible)?p.pain_possible:[];\nconst fmt=function(a){ return (Array.isArray(a)?a:[]).map(function(x){ if(x&&x.text){ return '• '+x.text+(x.evidence_quote?' — \"'+x.evidence_quote+'\"':'')+(x.source_url?' ['+x.source_url+(x.date?', '+x.date:'')+']':''); } return typeof x==='string'?('• '+x):''; }).filter(Boolean).join('\\n'); };\nconst fmtS=function(a){ return (Array.isArray(a)?a:[]).map(function(x){ return typeof x==='string'?('• '+x):(x&&x.text?('• '+x.text):''); }).filter(Boolean).join('\\n'); };\nconst srcLines=(item.vfxcg_allowed_sources||[]).map(function(s){ return '• '+((s&&s.title)?s.title+' — ':'')+((s&&s.url)||''); }).filter(Boolean).join('\\n');\nconst payload={\n  VFX_CG_Partner_Or_Inhouse: (String(p.partner_or_inhouse||'').trim())||'No VFX or CG partner or in-house info found',\n  Pain_Evident: fmt(evidentOk)||'No clear public signal',\n  Pain_Likely: fmt(likelyAll)||'No clear signal',\n  Pain_Possible: fmtS(possible)||'No clear signal',\n  VFX_CG_Sources: srcLines||''\n};\nconst store=$getWorkflowStaticData('global'); store.vfxcg=store.vfxcg||{}; store.vfxcg[item.vfxcg_domain]={cached_at:Date.now(),payload:payload};\nreturn [{ json: Object.assign({}, item, payload) }];"
+      }
+    },
+    {
+      "id": "a1c2e3f4-0011-4a11-8b11-000000000011",
+      "name": "VFX/CG Ready",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        17240,
+        1120
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "return [{ json: $input.first().json }];"
+      }
+    },
+    {
+      "id": "a1c2e3f4-00ff-4aff-8bff-0000000000ff",
+      "name": "VFX/CG Signal Research — read me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        15080,
+        700
+      ],
+      "parameters": {
+        "content": "## VFX/CG Signal Research (signal-first)\n\nPer **company** (cached, 7-day TTL): who does their VFX/CG + recent pain points in 3 trust tiers.\n\n**Pipeline:** Gemini 2.0 Flash + Google Search grounding runs a *multi-signal sweep* (jobs, reviews, vendor-churn, crunch, awards). `Normalize Signals` pulls the REAL citations from `groundingMetadata` (not model-typed URLs). Claude maps only those verified signals to pains. `Parse VFX/CG` runs a deterministic **quote-in-source check** + corroboration tiering.\n\n**Trust rules (why these are reliable):**\n- `Pain_Evident` = a source that states the pain *verbatim* AND its URL is in the grounded allowed-sources. Fails the quote check -> demoted to Likely. Sparse by design; 'No clear public signal' is the correct, common output.\n- `Pain_Likely` = event-signals (job posts, vendor churn) or >=2 corroborating signals. `Pain_Possible` = single weak signal. Probes, never asserted as fact.\n\n**Free vs cheap:** core is FREE (grounding + code). CHEAP booster is now WIRED at the front of the cache-miss branch: `WF0 Claim/Commit · Apify (Jobs)` + `Apify: Job Postings Scrape` reuse the existing `apify` WF0 service and feed VFX/CG job postings into `Normalize Signals`. **Set env var `APIFY_JOBS_ACTOR`** to your chosen Apify jobs actor (default `apify~google-jobs-scraper`). onError-continue + guards mean a wrong/unset actor never breaks the run (just yields no job signals).\n\n**Setup:** `anthropic` row in API_Credentials_Pool; Search grounding enabled on the Gemini key project; 5 new headers in Master_Leads.",
+        "width": 640,
+        "height": 300,
+        "color": 4
+      }
+    },
+    {
+      "id": "a1c2e3f4-0012-4a12-8b12-000000000012",
+      "name": "Normalize Signals",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16040,
+        1000
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const item = $('VFX/CG Cache Check').first().json;\nconst gem = $('Gemini: VFX/CG Grounded Research').first().json || {};\nconst cand = (gem.candidates && gem.candidates[0]) || {};\nconst proseText = (cand.content && cand.content.parts && cand.content.parts[0] && cand.content.parts[0].text) || '';\nconst gm = cand.groundingMetadata || {};\nconst chunks = Array.isArray(gm.groundingChunks) ? gm.groundingChunks : [];\nlet allowed_sources = chunks.map(function(c){ var w=(c&&c.web)||{}; return { title:w.title||'', url:w.uri||'' }; }).filter(function(s){ return s.url; });\nlet jobs=[]; try { const jr=$('Apify: Job Postings Scrape').first().json; if(Array.isArray(jr)) jobs=jr; else if(jr&&Array.isArray(jr.items)) jobs=jr.items; } catch(e){}\nconst VFX_RE=/(vfx|cgi|compositor|3d artist|motion design|animation|post[- ]?production|nuke|houdini|flame|after effects|roto|matte)/i;\nconst jobSignals=jobs.filter(function(j){ var t=String((j&&(j.title||j.positionName||j.jobTitle))||'')+' '+String((j&&(j.description||j.descriptionText))||''); return VFX_RE.test(t); }).slice(0,15).map(function(j){ return { type:'job_posting', quote:String((j.title||j.positionName||j.jobTitle||'')).slice(0,160), source_url:(j.url||j.jobUrl||j.link||j.applyUrl||''), date:String((j.postedAt||j.date||j.publishedAt||'')) }; });\njobSignals.forEach(function(s){ if(s.source_url) allowed_sources.push({ title:'[job] '+s.quote, url:s.source_url }); });\nconst corpus = (String(proseText||'') + ' ' + jobSignals.map(function(s){return s.quote;}).join(' ')).toLowerCase();\nreturn [{ json: Object.assign({}, item, { vfxcg_prose: proseText, vfxcg_allowed_sources: allowed_sources, vfxcg_corpus: corpus, vfxcg_job_signals: jobSignals }) }];"
+      }
+    },
+    {
+      "id": "a1c2e3f4-0013-4a13-8b13-000000000013",
+      "name": "WF0 Claim · Apify (Jobs)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        15360,
+        1360
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"service_name\": \"apify\", \"estimated_units\": 1 }",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a1c2e3f4-0014-4a14-8b14-000000000014",
+      "name": "Apify: Job Postings Scrape",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        15560,
+        1360
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.apify.com/v2/acts/{{ $env.APIFY_JOBS_ACTOR || 'apify~google-jobs-scraper' }}/run-sync-get-dataset-items?token={{ $json.api_key }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ queries: [ ($('Normalize Company').first().json.company_name_clean||'') + ' (VFX OR CGI OR compositor OR 3D artist OR motion designer OR post production OR animation)' ], maxItems: 20, countryCode: 'in', languageCode: 'en' }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a1c2e3f4-0015-4a15-8b15-000000000015",
+      "name": "WF0 Commit · Apify (Jobs)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        15760,
+        1360
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"txn_id\": \"{{ $('WF0 Claim · Apify (Jobs)').first().json.txn_id }}\" }",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "f10a5000-0000-4000-8000-000000000001",
+      "name": "Route Lead-Gen Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -40,
+        1700
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "news_leadgen",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "news_leadgen",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "news_leadgen"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "find_linkedin_leads",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "find_linkedin_leads",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "find_linkedin_leads"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "other"
+        }
+      }
+    },
+    {
+      "id": "f10a5000-0000-4000-8000-000000000002",
+      "name": "WF0 Claim · Apify (LinkedIn Finder)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        220,
+        1700
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"service_name\": \"apify\", \"estimated_units\": 1 }",
+        "options": {
+          "timeout": 15000
+        }
+      }
+    },
+    {
+      "id": "f10a5000-0000-4000-8000-000000000003",
+      "name": "Apify: LinkedIn People Search (harvestapi)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        460,
+        1700
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.apify.com/v2/acts/{{ $env.APIFY_LINKEDIN_ACTOR || 'harvestapi~linkedin-profile-search' }}/run-sync-get-dataset-items?token={{ $json.api_key }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ profileScraperMode: 'Full + email search', searchQuery: ($('When Called by Lead-Gen').first().json.keywords || ''), currentJobTitles: ($('When Called by Lead-Gen').first().json.titles || ['Creative Director','Executive Producer','VFX Producer','Head of Production']), locations: ($('When Called by Lead-Gen').first().json.locations || ['India']), maxItems: Number($('When Called by Lead-Gen').first().json.maxResults) || 25 }) }}",
+        "options": {
+          "timeout": 300000
+        }
+      }
+    },
+    {
+      "id": "f10a5000-0000-4000-8000-000000000004",
+      "name": "WF0 Commit · Apify (LinkedIn Finder)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        700,
+        1700
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"txn_id\": \"{{ $('WF0 Claim · Apify (LinkedIn Finder)').first().json.txn_id }}\" }",
+        "options": {
+          "timeout": 15000
+        }
+      }
+    },
+    {
+      "id": "f10a5000-0000-4000-8000-000000000005",
+      "name": "Read Master_Leads (people dedup)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        940,
+        1700
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "<<PASTE_CRM_WORKBOOK_ID>>"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Master_Leads"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "SDg7dl2pZyYOfRen",
+          "name": "Google Sheets (Resonance BD)"
+        }
+      }
+    },
+    {
+      "id": "f10a5000-0000-4000-8000-000000000006",
+      "name": "Normalize + Dedup People",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1180,
+        1700
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// harvestapi people -> Master_Leads rows. Person_ID = md5(raw linkedin_url) — MUST match WF1 'Generate Person_ID'.\nconst crypto = require('crypto');\nlet scraped = [];\ntry {\n  const r = $('Apify: LinkedIn People Search (harvestapi)').first().json;\n  if (Array.isArray(r)) scraped = r;\n  else if (r && Array.isArray(r.items)) scraped = r.items;\n  else if (r && Array.isArray(r.data)) scraped = r.data;\n} catch (e) { scraped = []; }\nconst clean = v => String(v == null ? '' : v).trim();\nconst md5 = s => crypto.createHash('md5').update(String(s||'')).digest('hex');\nconst locStr = l => {\n  if (!l) return '';\n  if (typeof l === 'string') return clean(l);\n  return [l.city, l.state, l.country, l.name, l.text].filter(Boolean).join(', ');\n};\nconst existing = new Set($('Read Master_Leads (people dedup)').all()\n  .map(i => clean((i.json && (i.json.Person_ID || i.json.person_id)) || '')).filter(Boolean));\nconst now = new Date().toISOString();\nconst seen = new Set();\nconst rows = [];\nlet skipped = 0;\nfor (const p of scraped) {\n  const url = clean(p.linkedinUrl || p.linkedInUrl || p.profileUrl || p.url || p.publicUrl);\n  if (!url) { continue; }\n  const pid = md5(url);\n  if (existing.has(pid) || seen.has(pid)) { skipped++; continue; }\n  seen.add(pid);\n  const first = clean(p.firstName || (p.name ? String(p.name).split(' ')[0] : ''));\n  const last = clean(p.lastName || (p.name ? String(p.name).split(' ').slice(1).join(' ') : ''));\n  const name = clean(p.fullName || (first + ' ' + last)) || clean(p.name);\n  const company = clean((p.currentPosition && (p.currentPosition.companyName || p.currentPosition.company)) || p.companyName || p.company || (Array.isArray(p.experience) && p.experience[0] && p.experience[0].companyName) || '');\n  const email = clean(p.email || (Array.isArray(p.emails) && p.emails[0]) || (p.contactInfo && p.contactInfo.email) || '');\n  const phone = clean(p.phone || p.phoneNumber || (Array.isArray(p.phones) && p.phones[0]) || (p.contactInfo && p.contactInfo.phone) || '');\n  rows.push({\n    Person_ID: pid,\n    Person_Name: name,\n    Designation: clean(p.headline || p.jobTitle || (p.currentPosition && p.currentPosition.title) || ''),\n    LinkedIn_URL: url,\n    Company_Name: company,\n    Location: locStr(p.location),\n    Email_Work: email,\n    Email_Personal: '',\n    Phone_WhatsApp: phone,\n    Signal_Score: 50,\n    Last_Updated: now,\n    Touch_Status: 'empty',\n    Flags: 'apify_discovered' + (phone ? '' : ',phone_pending') + (email ? '' : ',email_pending'),\n    Sources_Used: JSON.stringify({ discovery: 'apify_harvestapi', email: email ? 'apify_harvestapi' : 'none' }),\n  });\n}\nif (rows.length === 0) return [{ json: { __empty: true, __skipped: skipped } }];\nrows.forEach(r => { r.__skipped = skipped; });\nreturn rows.map(json => ({ json }));"
+      }
+    },
+    {
+      "id": "f10a5000-0000-4000-8000-000000000007",
+      "name": "People Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1420,
+        1700
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ !$json.__empty }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f10a5000-0000-4000-8000-000000000008",
+      "name": "Write People to Master_Leads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1660,
+        1620
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "<<PASTE_CRM_WORKBOOK_ID>>"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Master_Leads"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "Person_ID"
+          ],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "SDg7dl2pZyYOfRen",
+          "name": "Google Sheets (Resonance BD)"
+        }
+      }
+    },
+    {
+      "id": "f10a5000-0000-4000-8000-000000000009",
+      "name": "Extract Unique Companies",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1900,
+        1620
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Unique companies from discovered people -> Companies_Input rows for WF1 deep enrichment.\nconst people = $('Normalize + Dedup People').all().map(i => i.json).filter(r => r && !r.__empty && String(r.Company_Name||'').trim());\nconst seen = new Set();\nconst rows = [];\nfor (const p of people) {\n  const name = String(p.Company_Name||'').trim();\n  const key = name.toLowerCase();\n  if (!name || seen.has(key)) continue;\n  seen.add(key);\n  rows.push({ Company_Name: name, Status: 'pending', Source: 'apify_linkedin' });\n}\nif (rows.length === 0) return [{ json: { __empty: true, Company_Name: '', Status: 'pending', Source: 'apify_linkedin' } }];\nreturn rows.map(json => ({ json }));"
+      }
+    },
+    {
+      "id": "f10a5000-0000-4000-8000-000000000010",
+      "name": "Queue Companies to Companies_Input",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2140,
+        1620
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "<<PASTE_CRM_WORKBOOK_ID>>"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Companies_Input"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "Company_Name"
+          ],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "SDg7dl2pZyYOfRen",
+          "name": "Google Sheets (Resonance BD)"
+        }
+      }
+    },
+    {
+      "id": "f10a5000-0000-4000-8000-000000000011",
+      "name": "Summarize LinkedIn Finder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1900,
+        1780
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const all = $('Normalize + Dedup People').all().map(i => i.json);\nconst people = all.filter(r => r && !r.__empty && String(r.Person_Name||'').trim());\nconst skipped = (all[0] && all[0].__skipped) || 0;\nconst withEmail = people.filter(p => String(p.Email_Work||'').trim()).length;\nconst withPhone = people.filter(p => String(p.Phone_WhatsApp||'').trim()).length;\nconst companies = [...new Set(people.map(p => String(p.Company_Name||'').trim()).filter(Boolean))];\nconst n = people.length;\nreturn [{ json: {\n  ok: true,\n  people_added: n,\n  with_email: withEmail,\n  with_phone: withPhone,\n  companies_queued: companies.length,\n  skipped_duplicates: skipped,\n  names: people.map(p => p.Person_Name).slice(0, 25),\n  status: n === 0 ? 'none' : 'added',\n  message: n === 0\n    ? ('No new leads found (' + skipped + ' already in Master_Leads).')\n    : ('Added ' + n + ' lead' + (n===1?'':'s') + ' to Master_Leads (' + withEmail + ' with email, ' + withPhone + ' with phone); queued ' + companies.length + ' compan' + (companies.length===1?'y':'ies') + ' to Companies_Input for full WF1 enrichment (phone + verified email). ' + skipped + ' duplicates skipped.')\n} }];"
+      }
+    }
+  ],
+  "connections": {
+    "Daily 10AM Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build Source List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Source List": {
+      "main": [
+        [
+          {
+            "node": "Fetch Feeds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Feeds": {
+      "main": [
+        [
+          {
+            "node": "Prepare Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Digest": {
+      "main": [
+        [
+          {
+            "node": "Has News?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has News?": {
+      "main": [
+        [
+          {
+            "node": "Daily Brief LLM",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No News Today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Brief LLM": {
+      "main": [
+        [
+          {
+            "node": "Format Brief",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Has Lead Signals?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini (Brief)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Daily Brief LLM",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Brief Output Schema": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Daily Brief LLM",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Brief": {
+      "main": [
+        [
+          {
+            "node": "Send Summary Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Summary Email": {
+      "main": [
+        [
+          {
+            "node": "Send Summary WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Summary WhatsApp": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Telegram Summary (fallback)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Lead Signals?": {
+      "main": [
+        [
+          {
+            "node": "Format Leads",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Lead Rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Format Leads": {
+      "main": [
+        [
+          {
+            "node": "Send Lead Alert Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Lead Alert Email": {
+      "main": [
+        [
+          {
+            "node": "Send Lead Alert WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Lead Alert WhatsApp": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Telegram Alert (fallback)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Rows": {
+      "main": [
+        [
+          {
+            "node": "Log Leads to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp Message In": {
+      "main": [
+        [
+          {
+            "node": "Normalise In",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Message In": {
+      "main": [
+        [
+          {
+            "node": "Normalise In",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise In": {
+      "main": [
+        [
+          {
+            "node": "Allowed Sender?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Allowed Sender?": {
+      "main": [
+        [
+          {
+            "node": "News Q&A Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignore Sender",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini (Q&A)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "News Q&A Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Q&A Memory (last 2)": {
+      "ai_memory": [
+        [
+          {
+            "node": "News Q&A Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: afaqs Latest": {
+      "ai_tool": [
+        [
+          {
+            "node": "News Q&A Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: Industry News Search": {
+      "ai_tool": [
+        [
+          {
+            "node": "News Q&A Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: Open Article": {
+      "ai_tool": [
+        [
+          {
+            "node": "News Q&A Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "News Q&A Agent": {
+      "main": [
+        [
+          {
+            "node": "Route Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Reply": {
+      "main": [
+        [
+          {
+            "node": "Telegram Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WhatsApp Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Called by Lead-Gen": {
+      "main": [
+        [
+          {
+            "node": "Route Lead-Gen Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Leads": {
+      "main": [
+        [
+          {
+            "node": "Only New Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger · Companies_Input": {
+      "main": [
+        [
+          {
+            "node": "Filter Pending Only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Pending Only": {
+      "main": [
+        [
+          {
+            "node": "Normalize Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Company": {
+      "main": [
+        [
+          {
+            "node": "Fetch Team Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Team Page": {
+      "main": [
+        [
+          {
+            "node": "Detect Email Pattern",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect Email Pattern": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Phantombuster (Employees)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Phantombuster (Employees)": {
+      "main": [
+        [
+          {
+            "node": "Phantombuster: Launch Employees Scraper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Phantombuster: Launch Employees Scraper": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Phantombuster Launch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Phantombuster Launch": {
+      "main": [
+        [
+          {
+            "node": "Wait for Phantom (3 min)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for Phantom (3 min)": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Phantombuster (Fetch)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Phantombuster (Fetch)": {
+      "main": [
+        [
+          {
+            "node": "Phantombuster: Fetch Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Phantombuster: Fetch Output": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Phantombuster Fetch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Phantombuster Fetch": {
+      "main": [
+        [
+          {
+            "node": "Filter Target Titles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Target Titles": {
+      "main": [
+        [
+          {
+            "node": "Per-Person Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Per-Person Loop": {
+      "main": [
+        [
+          {
+            "node": "Mark Companies_Input Processed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Generate Person_ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Master_Leads": {
+      "main": [
+        [
+          {
+            "node": "Already Enriched?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already Enriched?": {
+      "main": [
+        [
+          {
+            "node": "Per-Person Loop",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WF0 Claim · Profile Scrape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Profile Scrape": {
+      "main": [
+        [
+          {
+            "node": "Phantombuster: Launch Profile Scraper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Phantombuster: Launch Profile Scraper": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Profile Launch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Profile Launch": {
+      "main": [
+        [
+          {
+            "node": "Wait Profile (2 min)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Profile (2 min)": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Profile Fetch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Profile Fetch": {
+      "main": [
+        [
+          {
+            "node": "Phantombuster: Fetch Profile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Phantombuster: Fetch Profile": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Profile Fetch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Profile Fetch": {
+      "main": [
+        [
+          {
+            "node": "Parse LinkedIn Profile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse LinkedIn Profile": {
+      "main": [
+        [
+          {
+            "node": "Generate Email Guesses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Email Guesses": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · MillionVerifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · MillionVerifier": {
+      "main": [
+        [
+          {
+            "node": "Verify Email Guesses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Email Guesses": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · MillionVerifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · MillionVerifier": {
+      "main": [
+        [
+          {
+            "node": "Consolidate Emails (pre-Apollo)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consolidate Emails (pre-Apollo)": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Apollo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Apollo": {
+      "main": [
+        [
+          {
+            "node": "Apollo: People Match",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apollo: People Match": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Apollo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Apollo": {
+      "main": [
+        [
+          {
+            "node": "Merge Apollo Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Apollo Result": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Lusha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Lusha": {
+      "main": [
+        [
+          {
+            "node": "Lusha: Person Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lusha: Person Lookup": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Lusha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Lusha": {
+      "main": [
+        [
+          {
+            "node": "Extract + Normalize Phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract + Normalize Phone": {
+      "main": [
+        [
+          {
+            "node": "Has Instagram Handle?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Instagram Handle?": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Apify (IG)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip Instagram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Apify (IG)": {
+      "main": [
+        [
+          {
+            "node": "Apify: Instagram Profile Scrape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apify: Instagram Profile Scrape": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Apify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Apify": {
+      "main": [
+        [
+          {
+            "node": "Extract IG Posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract IG Posts": {
+      "main": [
+        [
+          {
+            "node": "Merge Enrichment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip Instagram": {
+      "main": [
+        [
+          {
+            "node": "Merge Enrichment",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · YouTube (Person)": {
+      "main": [
+        [
+          {
+            "node": "YouTube Search (Person Ad)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "YouTube Search (Person Ad)": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · YouTube (Person)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · YouTube (Person)": {
+      "main": [
+        [
+          {
+            "node": "Score & Attribution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score & Attribution": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Gemini (Col L)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Gemini (Col L)": {
+      "main": [
+        [
+          {
+            "node": "Gemini: Column L (text)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: Column L (text)": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Gemini (Col L)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Gemini (Col L)": {
+      "main": [
+        [
+          {
+            "node": "Parse Column L",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Column L": {
+      "main": [
+        [
+          {
+            "node": "Fetch Company /work",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Company /work": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · YouTube (Company)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · YouTube (Company)": {
+      "main": [
+        [
+          {
+            "node": "YouTube Search (Company Ads)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "YouTube Search (Company Ads)": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · YouTube (Company)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · YouTube (Company)": {
+      "main": [
+        [
+          {
+            "node": "AFAQs Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AFAQs Search": {
+      "main": [
+        [
+          {
+            "node": "Merge Company Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Company Data": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Gemini (Col M)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Gemini (Col M)": {
+      "main": [
+        [
+          {
+            "node": "Gemini: Column M",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: Column M": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Gemini (Col M)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Gemini (Col M)": {
+      "main": [
+        [
+          {
+            "node": "Parse Column M",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Gemini (Col Q)": {
+      "main": [
+        [
+          {
+            "node": "Gemini: Column Q (Cold-Call Brief)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: Column Q (Cold-Call Brief)": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Gemini (Col Q)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Gemini (Col Q)": {
+      "main": [
+        [
+          {
+            "node": "Parse Q + Compute Signal Score + Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Q + Compute Signal Score + Sources": {
+      "main": [
+        [
+          {
+            "node": "Build Master_Leads Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Master_Leads Row": {
+      "main": [
+        [
+          {
+            "node": "Write Master_Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Master_Leads": {
+      "main": [
+        [
+          {
+            "node": "Log Touch_History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Touch_History": {
+      "main": [
+        [
+          {
+            "node": "Per-Person Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Companies_Input Processed": {
+      "main": [
+        [
+          {
+            "node": "Telegram · WF1 Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Person_ID": {
+      "main": [
+        [
+          {
+            "node": "Read Legacy BDE",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Legacy BDE": {
+      "main": [
+        [
+          {
+            "node": "Legacy Match & Decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Legacy Match & Decide": {
+      "main": [
+        [
+          {
+            "node": "Legacy: Already Complete?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Legacy: Already Complete?": {
+      "main": [
+        [
+          {
+            "node": "Per-Person Loop",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lookup Master_Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Enrichment": {
+      "main": [
+        [
+          {
+            "node": "Resolve Office Region",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Office Region": {
+      "main": [
+        [
+          {
+            "node": "Identify Target Ad",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Identify Target Ad": {
+      "main": [
+        [
+          {
+            "node": "Research Company Work (Sub-WF)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Research Company Work (Sub-WF)": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · YouTube (Person)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Column M": {
+      "main": [
+        [
+          {
+            "node": "VFX/CG Cache Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VFX/CG Cache Check": {
+      "main": [
+        [
+          {
+            "node": "IF · VFX/CG Cached?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF · VFX/CG Cached?": {
+      "main": [
+        [
+          {
+            "node": "VFX/CG Use Cached",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WF0 Claim · Apify (Jobs)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Gemini (Research)": {
+      "main": [
+        [
+          {
+            "node": "Gemini: VFX/CG Grounded Research",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: VFX/CG Grounded Research": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Gemini (Research)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Anthropic": {
+      "main": [
+        [
+          {
+            "node": "Claude: VFX/CG 3-Tier Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude: VFX/CG 3-Tier Analysis": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Anthropic",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Anthropic": {
+      "main": [
+        [
+          {
+            "node": "Parse VFX/CG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VFX/CG Use Cached": {
+      "main": [
+        [
+          {
+            "node": "VFX/CG Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse VFX/CG": {
+      "main": [
+        [
+          {
+            "node": "VFX/CG Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VFX/CG Ready": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Gemini (Col Q)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Gemini (Research)": {
+      "main": [
+        [
+          {
+            "node": "Normalize Signals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Signals": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Anthropic",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Apify (Jobs)": {
+      "main": [
+        [
+          {
+            "node": "Apify: Job Postings Scrape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apify: Job Postings Scrape": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Apify (Jobs)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Apify (Jobs)": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Gemini (Research)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Lead-Gen Action": {
+      "main": [
+        [
+          {
+            "node": "Read Leads",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WF0 Claim · Apify (LinkedIn Finder)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "WF0 Claim · Apify (LinkedIn Finder)": {
+      "main": [
+        [
+          {
+            "node": "Apify: LinkedIn People Search (harvestapi)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apify: LinkedIn People Search (harvestapi)": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Apify (LinkedIn Finder)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Apify (LinkedIn Finder)": {
+      "main": [
+        [
+          {
+            "node": "Read Master_Leads (people dedup)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Master_Leads (people dedup)": {
+      "main": [
+        [
+          {
+            "node": "Normalize + Dedup People",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize + Dedup People": {
+      "main": [
+        [
+          {
+            "node": "People Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "People Found?": {
+      "main": [
+        [
+          {
+            "node": "Write People to Master_Leads",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Summarize LinkedIn Finder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write People to Master_Leads": {
+      "main": [
+        [
+          {
+            "node": "Extract Unique Companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Unique Companies": {
+      "main": [
+        [
+          {
+            "node": "Queue Companies to Companies_Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue Companies to Companies_Input": {
+      "main": [
+        [
+          {
+            "node": "Summarize LinkedIn Finder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "executionTimeout": 3600,
+    "errorWorkflow": "nIpYibCEJSkuvdeP"
+  }
+}

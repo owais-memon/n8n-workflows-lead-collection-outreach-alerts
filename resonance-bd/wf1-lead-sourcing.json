@@ -1,0 +1,38 @@
+{
+  "workflowId": "TbiWCrEcAP55KZLv",
+  "name": "WF1 — Lead Sourcing & Enrichment (Resonance BD)",
+  "role": "WF1 — Org Chart enrichment engine (built in place) + folded News & Lead-Signal Assistant island.",
+  "deployed": "inactive",
+  "exportedAt": "2026-07-03",
+  "validation": {
+    "profile": "ai-friendly",
+    "connectionErrors": 0,
+    "nodeConfigErrors": 2,
+    "falsePositives": ["Lookup Master_Leads: 'Range is required for read operation'", "Read Legacy BDE: 'Range is required for read operation'"],
+    "note": "Both range errors are confirmed FALSE POSITIVES (googleSheets v4.7 operation:read; filtered + read-all need no range). Per hard rule, range/values NOT added. All AI/LangChain ai_* connections valid; both LLM chains have models."
+  },
+  "settings": { "errorWorkflow": "nIpYibCEJSkuvdeP" },
+  "nodeCount": 138,
+  "triggers": ["Trigger · Companies_Input (googleSheetsTrigger)", "Daily 10AM Trigger (schedule)", "WhatsApp Message In", "Telegram Message In", "When Called by Lead-Gen (executeWorkflowTrigger)"],
+  "branches": {
+    "enrichment": "Companies_Input -> filter/normalize -> Phantombuster employees -> per-person SplitInBatches loop; R1 gates (Already Enriched?, Legacy: Already Complete?); profile scrape -> email guess/verify -> Apollo -> Lusha -> phone -> IG -> YouTube -> Gemini cols L/M; R5 VFX/CG 7-day cache (IF · VFX/CG Cached?) -> Apify jobs -> Gemini grounded research -> Claude 3-tier -> Gemini col Q -> Write Master_Leads (5 VFX/CG cols) + Log Touch_History. All external APIs via WF0 Claim/Commit pool over HTTP.",
+    "newsBrief": "Daily 10AM -> RSS x15 -> Prepare Digest (dedupe+keyword/watchlist filter) -> Has News? -> Gemini Flash chainLlm + structured parser -> WhatsApp/Email/Telegram + Log Leads to Sheet",
+    "onDemandQA": "WhatsApp/Telegram trigger -> Normalise -> Allowed Sender? -> News Q&A Agent (Gemini Flash + memory last 2 + 3 HTTP tools) -> Route Reply -> Telegram/WhatsApp",
+    "callable": "When Called by Lead-Gen -> Read Leads -> Only New Leads"
+  },
+  "realBugsFixed": [
+    "Gemini: Column L (text) jsonBody used ES6 template literal ${} inside an n8n expression -> rewrote to string concatenation",
+    "Legacy: Already Complete? IF had both targets on true branch -> rewired Lookup Master_Leads to false branch"
+  ],
+  "credentials": {
+    "googleSheetsOAuth2Api": "SDg7dl2pZyYOfRen (Lookup/Write Master_Leads, Log Touch_History, Read Legacy BDE, Mark Companies_Input Processed, Log Leads, Read Leads)",
+    "googlePalmApi": "s40jCT8mKCp1JM7G (Gemini Brief + Gemini Q&A)",
+    "telegramApi": "Foj9sx4Kjfi03pw9 (4 Telegram nodes + Telegram trigger)",
+    "omittedCreateInUI": ["WhatsApp Business Cloud (4 whatsApp nodes)", "SMTP (2 emailSend nodes)"]
+  },
+  "requiredVars": ["senderPhoneId", "bdeNumber", "telegramChatId", "emailTo", "emailFrom", "leadsSheetId"],
+  "sheetPlaceholders": ["<<PASTE_CRM_WORKBOOK_ID>>", "<<PASTE_LOGS_WORKBOOK_ID>>", "<<PASTE_LEGACY_BDE_WORKBOOK_ID>>"],
+  "authoritativeSource": "Live workflow TbiWCrEcAP55KZLv on https://your-n8n-instance.example.com. Full JSON: n8n_get_workflow(TbiWCrEcAP55KZLv, mode=full).",
+  "mergedFrom": ["TbiWCrEcAP55KZLv (Org Chart Builder, in place)", "0i5Lut2mUK31OFMV (News & Lead-Signal Assistant, folded)"],
+  "conflictWarning": "A duplicate 'Lead Sourcing & Enrichment (Resonance BD)' (xDjZ7h4X1YSPRSGI, 146 nodes) was created by the parallel agent at ~15:22. Two WF1s exist; needs a human decision before deleting either."
+}

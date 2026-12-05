@@ -1,0 +1,6 @@
+Touch_ID,Person_ID,Person_Name,Date,Channel,Direction,Content_Summary,Outcome,Workflow_Source
+touch_1771400000000_sample01,p001,Aditi Rao,2026-06-19T06:00:00Z,email,outbound,Email 1 sent (variant A),sent,WF3a
+touch_1771486400000_sample02,p001,Aditi Rao,2026-06-21T11:00:00Z,email,inbound,"Reply (inquiry): Sample reply, send more info on pricing.",replied,WF3b
+touch_1771300000000_sample03,p003,Sana Khan,2026-06-13T06:00:00Z,email,outbound,Email 2 sent (variant B),sent,WF3a
+touch_1771300600000_sample04,p005,Priya Nair,2026-06-14T15:30:00Z,email,inbound,"Reply (connect_later): traveling till next month.",replied,WF3b
+touch_1771500000000_sample05,p002,Rohan Mehta,2026-06-19T10:05:00Z,linkedin_comment,outbound,Commented on their post about the festive TVC wrap,comment_sent,WF2

@@ -1,0 +1,633 @@
+{
+  "name": "Resonance News & Lead-Signal Assistant",
+  "nodes": [
+    {
+      "id": "22220000-0000-4000-8000-000000000001",
+      "name": "Daily 10AM Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [-200, 320],
+      "parameters": {
+        "rule": { "interval": [ { "field": "cronExpression", "expression": "0 10 * * *" } ] }
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000002",
+      "name": "Build Source List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [20, 320],
+      "parameters": {
+        "jsCode": "// Edit this list to add/remove news sources. afaqs has a native feed; the rest use Google News RSS per-domain (robust, no scraping).\nconst domains = [\n  'storyboard18.com', 'exchange4media.com', 'bestmediainfo.com', 'campaignindia.in',\n  'animationxpress.com', 'lbbonline.com', 'shots.net', 'adage.com', 'campaignlive.co.uk',\n  'canneslions.com', 'vesglobal.org', 'dandad.org', 'clios.com', 'goafest.com'\n];\nconst feeds = [{ feedUrl: 'https://www.afaqs.com/rss', source: 'afaqs' }];\nfor (const d of domains) {\n  feeds.push({ feedUrl: `https://news.google.com/rss/search?q=site:${d}+when:1d&hl=en-IN&gl=IN&ceid=IN:en`, source: d });\n}\nreturn feeds.map(f => ({ json: f }));"
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000003",
+      "name": "Fetch Feeds",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [240, 320],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "url": "={{ $json.feedUrl }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000004",
+      "name": "Prepare Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 320],
+      "parameters": {
+        "jsCode": "// === EDIT YOUR WATCHLIST + KEYWORDS HERE ===\nconst WATCHLIST = ['Nike','Netflix','Amazon','Disney','Coca-Cola','Pepsi','Tata','Reliance','Zomato','Swiggy','Flipkart','Myntra'];\nconst RELEVANCE = ['vfx','cg','cgi','animation','animated','3d','visual effects','motion','post production','post-production','film','series','show','ott','campaign','brand film','ad film','commercial','advert','production house','agency','launch','rebrand','funding','raises','appoints','wins','mandate','pitch','content','studio','game','gaming','immersive','ar ','vr ','metaverse'];\nconst domainMap = [['afaqs','afaqs'],['storyboard18','Storyboard18'],['exchange4media','exchange4media'],['bestmediainfo','BestMediaInfo'],['campaignindia','Campaign India'],['animationxpress','AnimationXpress'],['lbbonline','Little Black Book'],['shots.net','Shots'],['adage','Ad Age'],['campaignlive','Campaign'],['canneslions','Cannes Lions'],['vesglobal','VES Awards'],['dandad','D&AD'],['clios','Clio Awards'],['goafest','Goafest']];\n\nconst items = $input.all();\nconst now = Date.now();\nconst cutoff = now - 24 * 60 * 60 * 1000;\nconst seen = new Set();\nconst rows = [];\nfor (const it of items) {\n  const j = it.json || {};\n  const dateStr = j.isoDate || j.pubDate || j.date || j.published || '';\n  const ts = dateStr ? new Date(dateStr).getTime() : now;\n  if (ts && ts < cutoff) continue;\n  const title = String(j.title || '').trim();\n  const link = String(j.link || j.guid || j.id || '').trim();\n  if (!title || !link || seen.has(link)) continue;\n  seen.add(link);\n  let snippet = String(j.contentSnippet || j.content || j.summary || j.description || '');\n  snippet = snippet.replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;/gi, ' ').replace(/\\s+/g, ' ').trim().slice(0, 280);\n  let source = 'Other';\n  const idHay = (link + ' ' + title).toLowerCase();\n  for (const [k, v] of domainMap) { if (idHay.includes(k)) { source = v; break; } }\n  const hay = (title + ' ' + snippet).toLowerCase();\n  const isWatchlist = WATCHLIST.some(w => hay.includes(w.toLowerCase()));\n  const relevant = isWatchlist || RELEVANCE.some(k => hay.includes(k));\n  if (!relevant) continue;\n  rows.push({ source, title, link, snippet, date: dateStr, isWatchlist });\n}\nrows.sort((a, b) => (b.isWatchlist ? 1 : 0) - (a.isWatchlist ? 1 : 0));\nconst capped = rows.slice(0, 30);\nconst newsText = capped\n  .map((r, i) => `${i + 1}. [${r.source}]${r.isWatchlist ? ' *WATCHLIST*' : ''} ${r.title}\\n${r.snippet}\\nLink: ${r.link}`)\n  .join('\\n\\n');\nreturn [{ json: { itemCount: capped.length, newsText: newsText || 'No fresh relevant items.', items: capped } }];"
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000005",
+      "name": "Has News?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [680, 320],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "conditions": [
+            { "id": "has-news", "leftValue": "={{ $json.itemCount }}", "rightValue": 0, "operator": { "type": "number", "operation": "gt" } }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000006",
+      "name": "No News Today",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [900, 520],
+      "parameters": {}
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000007",
+      "name": "Daily Brief LLM",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [900, 280],
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are an industry analyst for Resonance Digital, a VFX / CG / AI content studio in Mumbai. Your reader is a Business Development Executive (BDE) hunting for new client work.\n\nFrom the news items below:\n1. Write `dailySummary`: a concise, WhatsApp-friendly digest (short bullet lines, max ~1200 chars) of the most relevant developments in advertising, media, brands, production, animation and the creative industry.\n2. Fill `leadSignals`: ONLY genuine potential-client opportunities for a VFX/CG/AI studio — e.g. a brand launching a campaign, a new film/series/show in production, an agency win, funding rounds, award wins indicating active spenders, or a company expanding content/marketing. For each give company, signal, why it matters to us, and the source link. Set `isWatchlist` true if the item is marked *WATCHLIST* or clearly involves a tracked brand. If there are no real opportunities, return an empty array.\n\nNews items:\n\n{{ $json.newsText }}",
+        "hasOutputParser": true
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000008",
+      "name": "Gemini (Brief)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [840, 500],
+      "parameters": { "modelName": "models/gemini-2.5-flash", "options": {} }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000009",
+      "name": "Brief Output Schema",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [1020, 500],
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"dailySummary\": { \"type\": \"string\" },\n    \"leadSignals\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"company\": { \"type\": \"string\" },\n          \"signal\": { \"type\": \"string\" },\n          \"whyItMatters\": { \"type\": \"string\" },\n          \"sourceLink\": { \"type\": \"string\" },\n          \"isWatchlist\": { \"type\": \"boolean\" }\n        },\n        \"required\": [\"company\", \"signal\", \"whyItMatters\", \"sourceLink\", \"isWatchlist\"]\n      }\n    }\n  },\n  \"required\": [\"dailySummary\", \"leadSignals\"]\n}"
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-00000000000a",
+      "name": "Format Brief",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1180, 220],
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst summary = (d.output && d.output.dailySummary) || 'No summary available.';\nconst summaryText = `📊 *Resonance Daily Industry Brief*\\n${new Date().toDateString()}\\n\\n${summary}`;\nreturn [{ json: { summaryText } }];"
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-00000000000b",
+      "name": "Send Summary WhatsApp",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [1400, 140],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "phoneNumberId": "={{ $env.WHATSAPP_SENDER_PHONE_ID }}",
+        "recipientPhoneNumber": "YOUR_WHATSAPP_NUMBER",
+        "messageType": "text",
+        "textBody": "={{ $('Format Brief').item.json.summaryText }}",
+        "additionalFields": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-00000000000c",
+      "name": "Send Summary Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1400, 300],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "fromEmail": "your-email@example.com",
+        "toEmail": "your-email@example.com",
+        "subject": "Resonance Daily Industry Brief",
+        "emailFormat": "text",
+        "text": "={{ $('Format Brief').item.json.summaryText }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-00000000000d",
+      "name": "Telegram Summary (fallback)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1620, 140],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ $('Format Brief').item.json.summaryText }}",
+        "additionalFields": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-00000000000e",
+      "name": "Has Lead Signals?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [1180, 440],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "conditions": [
+            { "id": "has-leads", "leftValue": "={{ ($json.output.leadSignals || []).length }}", "rightValue": 0, "operator": { "type": "number", "operation": "gt" } }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-00000000000f",
+      "name": "Format Leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1400, 440],
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst leads = (d.output && d.output.leadSignals) || [];\nconst lines = leads\n  .map((l, i) => `${i + 1}. *${l.company}*${l.isWatchlist ? ' ⭐' : ''}\\n   ${l.signal}\\n   Why: ${l.whyItMatters}\\n   ${l.sourceLink}`)\n  .join('\\n\\n');\nconst alertText = `🎯 *Potential client signals (${leads.length})*\\n\\n${lines}`;\nreturn [{ json: { alertText } }];"
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000010",
+      "name": "Send Lead Alert WhatsApp",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [1620, 380],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "phoneNumberId": "={{ $env.WHATSAPP_SENDER_PHONE_ID }}",
+        "recipientPhoneNumber": "YOUR_WHATSAPP_NUMBER",
+        "messageType": "text",
+        "textBody": "={{ $('Format Leads').item.json.alertText }}",
+        "additionalFields": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000011",
+      "name": "Send Lead Alert Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1620, 540],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "fromEmail": "your-email@example.com",
+        "toEmail": "your-email@example.com",
+        "subject": "Resonance — Potential Client Signals",
+        "emailFormat": "text",
+        "text": "={{ $('Format Leads').item.json.alertText }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000012",
+      "name": "Telegram Alert (fallback)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1840, 380],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ $('Format Leads').item.json.alertText }}",
+        "additionalFields": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000013",
+      "name": "Lead Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1400, 620],
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst leads = (d.output && d.output.leadSignals) || [];\nconst today = new Date().toISOString().slice(0, 10);\nreturn leads.map(l => ({ json: {\n  date: today,\n  company: l.company || '',\n  signal: l.signal || '',\n  whyItMatters: l.whyItMatters || '',\n  isWatchlist: l.isWatchlist ? 'yes' : 'no',\n  sourceLink: l.sourceLink || '',\n  status: 'new',\n  rowKey: `${(l.company || '').toLowerCase()}|${l.sourceLink || ''}`\n} }));"
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000014",
+      "name": "Log Leads to Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [1620, 620],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "resource": "sheet",
+        "operation": "appendOrUpdate",
+        "documentId": { "__rl": true, "mode": "id", "value": "<<PASTE_CRM_WORKBOOK_ID>>", "cachedResultName": "Resonance Leads" },
+        "sheetName": { "__rl": true, "mode": "name", "value": "Leads", "cachedResultName": "Leads" },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": ["rowKey"],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000015",
+      "name": "WhatsApp Message In",
+      "type": "n8n-nodes-base.whatsAppTrigger",
+      "typeVersion": 1,
+      "position": [-200, 1020],
+      "parameters": { "updates": ["messages"] }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000016",
+      "name": "Telegram Message In",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.3,
+      "position": [-200, 1200],
+      "parameters": { "updates": ["message"], "additionalFields": {} }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000017",
+      "name": "Normalise In",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [40, 1100],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            { "id": "n-1", "name": "question", "value": "={{ $json.message ? $json.message.text : $json.messages[0].text.body }}", "type": "string" },
+            { "id": "n-2", "name": "sender", "value": "={{ $json.message ? $json.message.chat.id : $json.messages[0].from }}", "type": "string" },
+            { "id": "n-3", "name": "channel", "value": "={{ $json.message ? 'telegram' : 'whatsapp' }}", "type": "string" }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000018",
+      "name": "Allowed Sender?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [280, 1100],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "conditions": [
+            { "id": "allow-wa", "leftValue": "={{ $json.sender }}", "rightValue": "YOUR_WHATSAPP_NUMBER", "operator": { "type": "string", "operation": "equals" } },
+            { "id": "allow-tg", "leftValue": "={{ $json.sender }}", "rightValue": "={{ $env.TELEGRAM_CHAT_ID }}", "operator": { "type": "string", "operation": "equals" } }
+          ],
+          "combinator": "or"
+        }
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000019",
+      "name": "Ignore Sender",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [500, 1280],
+      "parameters": {}
+    },
+    {
+      "id": "22220000-0000-4000-8000-00000000001a",
+      "name": "News Q&A Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [540, 1080],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.question }}",
+        "options": {
+          "systemMessage": "You are the research assistant for a Business Development Executive at Resonance Digital, a VFX/CG/AI content studio in Mumbai. When asked, use your tools to fetch the latest news or details from Indian and global advertising/media/production sources (afaqs, Storyboard18, exchange4media, Little Black Book, AnimationXpress, Ad Age, Shots, award sites, etc.). Use 'afaqs Latest' for Indian ad/media headlines, 'Industry News Search' to search any topic/brand/agency across these sources, and 'Open Article' to read a specific article URL for detail. Answer concisely for WhatsApp (under ~1500 characters). Always highlight anything relevant to winning VFX/CG/AI work (brand campaigns, new productions, agency wins, funding, content expansion). Make at most 3 tool calls per question. If a site blocks access, say so briefly and answer from the headline/snippet you have."
+        }
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-00000000001b",
+      "name": "Gemini (Q&A)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [420, 1300],
+      "parameters": { "modelName": "models/gemini-2.5-flash", "options": {} }
+    },
+    {
+      "id": "22220000-0000-4000-8000-00000000001c",
+      "name": "Q&A Memory (last 2)",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [560, 1300],
+      "parameters": {
+        "contextWindowLength": 2,
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.sender }}"
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-00000000001d",
+      "name": "Tool: afaqs Latest",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [700, 1300],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "parameters": {
+        "toolDescription": "Get the latest headlines from afaqs.com (Indian advertising, media and marketing news). Returns an RSS feed of recent articles. No input required.",
+        "url": "https://www.afaqs.com/rss",
+        "method": "GET",
+        "options": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-00000000001e",
+      "name": "Tool: Industry News Search",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [840, 1300],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "parameters": {
+        "toolDescription": "Search recent advertising/media/production/VFX news by keyword (brand, agency, topic) across the web via Google News. Use for 'latest on X' questions.",
+        "url": "https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en",
+        "method": "GET",
+        "placeholderDefinitions": {
+          "values": [ { "name": "query", "description": "keywords to search, e.g. 'Nike campaign' or 'Netflix India series'", "type": "string" } ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-00000000001f",
+      "name": "Tool: Open Article",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [980, 1300],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "parameters": {
+        "toolDescription": "Fetch the full content of a specific article or web page by its URL. Use this to read details after finding a relevant headline.",
+        "url": "{url}",
+        "method": "GET",
+        "placeholderDefinitions": {
+          "values": [ { "name": "url", "description": "the full https:// URL of the article to open", "type": "string" } ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000020",
+      "name": "Route Reply",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [900, 1080],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "conditions": [
+            { "id": "is-tg", "leftValue": "={{ $('Normalise In').item.json.channel }}", "rightValue": "telegram", "operator": { "type": "string", "operation": "equals" } }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000021",
+      "name": "Telegram Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1120, 1000],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Normalise In').item.json.sender }}",
+        "text": "={{ $json.output }}",
+        "additionalFields": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000022",
+      "name": "WhatsApp Reply",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [1120, 1180],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "phoneNumberId": "={{ $env.WHATSAPP_SENDER_PHONE_ID }}",
+        "recipientPhoneNumber": "={{ $('Normalise In').item.json.sender }}",
+        "messageType": "text",
+        "textBody": "={{ $json.output }}",
+        "additionalFields": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000023",
+      "name": "Section 1 — Scheduled Brief",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-240, 60],
+      "parameters": {
+        "content": "## Section 1 — Daily Brief (NO AI agent)\n10:00 AM IST. Build Source List → RSS reads 15 sources (afaqs + Google News per-domain). Prepare Digest dedupes, keeps last 24h, PRE-LLM keyword/watchlist filter, caps 30. Skips Gemini on empty days. ONE Gemini Flash call → summary + lead signals. Sends to WhatsApp + Email (Telegram fallback if WhatsApp fails). Logs leads to Google Sheets.\n\n**Edit watchlist & keywords inside the 'Prepare Digest' node. Edit sources in 'Build Source List'.**",
+        "width": 1180,
+        "height": 150,
+        "color": 4
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000024",
+      "name": "Section 2 — On-Demand Q&A",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-240, 880],
+      "parameters": {
+        "content": "## Section 2 — WhatsApp/Telegram Q&A (Gemini agent)\nAsk via WhatsApp OR Telegram → Normalise → ALLOW-LIST (only your number/chat triggers the paid agent) → Gemini Flash agent (memory = last 2 exchanges) with 3 fetch tools → reply on the same channel you used. Runs only when you message = low cost.",
+        "width": 1180,
+        "height": 130,
+        "color": 5
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000025",
+      "name": "Setup Required",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1980, 120],
+      "parameters": {
+        "content": "## ⚙️ Before activating\n**Credentials:**\n- Google Gemini (PaLM) API → both Gemini nodes\n- WhatsApp Business Cloud → 3 WhatsApp nodes + WhatsApp Trigger\n- Google Sheets OAuth → Log Leads to Sheet\n- SMTP → both Send Email nodes\n- Telegram bot token → Telegram nodes + Telegram Trigger\n\n**Workflow Variables (Settings → Variables):**\n- senderPhoneId, bdeNumber, telegramChatId\n- emailTo, emailFrom, leadsSheetId\n\n**Google Sheet:** create a tab named `Leads` with headers: date, company, signal, whyItMatters, isWatchlist, sourceLink, status, rowKey.\n\nThe 10am WhatsApp push is business-initiated → may need an approved template.",
+        "width": 520,
+        "height": 320,
+        "color": 3
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000030",
+      "name": "When Called by Lead-Gen",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [-200, 1640],
+      "parameters": { "inputSource": "passthrough" }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000031",
+      "name": "Read Leads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [60, 1640],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": { "__rl": true, "mode": "id", "value": "<<PASTE_CRM_WORKBOOK_ID>>", "cachedResultName": "Resonance Leads" },
+        "sheetName": { "__rl": true, "mode": "name", "value": "Leads", "cachedResultName": "Leads" },
+        "range": "Leads!A:H",
+        "options": {}
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000032",
+      "name": "Only New Leads",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [320, 1640],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "typeValidation": "loose", "version": 2 },
+          "conditions": [
+            { "id": "only-new", "leftValue": "={{ $json.status }}", "rightValue": "new", "operator": { "type": "string", "operation": "equals" } }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "22220000-0000-4000-8000-000000000033",
+      "name": "Section 3 — Callable by Lead-Gen",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-240, 1480],
+      "parameters": {
+        "content": "## Section 3 — Callable sub-workflow\nYour lead-gen workflow calls this via an **Execute Workflow** node. This entry point reads the Leads sheet, returns rows with status='new', and your lead-gen workflow continues from there to gather people/contact data. No Gemini cost, no messages sent. (After enriching, your lead-gen workflow should set status to 'enriched' so they aren't returned again.)",
+        "width": 760,
+        "height": 130,
+        "color": 6
+      }
+    }
+  ],
+  "connections": {
+    "Daily 10AM Trigger": { "main": [ [ { "node": "Build Source List", "type": "main", "index": 0 } ] ] },
+    "Build Source List": { "main": [ [ { "node": "Fetch Feeds", "type": "main", "index": 0 } ] ] },
+    "Fetch Feeds": { "main": [ [ { "node": "Prepare Digest", "type": "main", "index": 0 } ] ] },
+    "Prepare Digest": { "main": [ [ { "node": "Has News?", "type": "main", "index": 0 } ] ] },
+    "Has News?": {
+      "main": [
+        [ { "node": "Daily Brief LLM", "type": "main", "index": 0 } ],
+        [ { "node": "No News Today", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Daily Brief LLM": {
+      "main": [
+        [
+          { "node": "Format Brief", "type": "main", "index": 0 },
+          { "node": "Has Lead Signals?", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Gemini (Brief)": { "ai_languageModel": [ [ { "node": "Daily Brief LLM", "type": "ai_languageModel", "index": 0 } ] ] },
+    "Brief Output Schema": { "ai_outputParser": [ [ { "node": "Daily Brief LLM", "type": "ai_outputParser", "index": 0 } ] ] },
+    "Format Brief": {
+      "main": [ [ { "node": "Send Summary Email", "type": "main", "index": 0 } ] ]
+    },
+    "Send Summary Email": {
+      "main": [ [ { "node": "Send Summary WhatsApp", "type": "main", "index": 0 } ] ]
+    },
+    "Send Summary WhatsApp": {
+      "main": [
+        [],
+        [ { "node": "Telegram Summary (fallback)", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Has Lead Signals?": {
+      "main": [
+        [
+          { "node": "Format Leads", "type": "main", "index": 0 },
+          { "node": "Lead Rows", "type": "main", "index": 0 }
+        ],
+        []
+      ]
+    },
+    "Format Leads": {
+      "main": [ [ { "node": "Send Lead Alert Email", "type": "main", "index": 0 } ] ]
+    },
+    "Send Lead Alert Email": {
+      "main": [ [ { "node": "Send Lead Alert WhatsApp", "type": "main", "index": 0 } ] ]
+    },
+    "Send Lead Alert WhatsApp": {
+      "main": [
+        [],
+        [ { "node": "Telegram Alert (fallback)", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Lead Rows": { "main": [ [ { "node": "Log Leads to Sheet", "type": "main", "index": 0 } ] ] },
+    "WhatsApp Message In": { "main": [ [ { "node": "Normalise In", "type": "main", "index": 0 } ] ] },
+    "Telegram Message In": { "main": [ [ { "node": "Normalise In", "type": "main", "index": 0 } ] ] },
+    "Normalise In": { "main": [ [ { "node": "Allowed Sender?", "type": "main", "index": 0 } ] ] },
+    "Allowed Sender?": {
+      "main": [
+        [ { "node": "News Q&A Agent", "type": "main", "index": 0 } ],
+        [ { "node": "Ignore Sender", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Gemini (Q&A)": { "ai_languageModel": [ [ { "node": "News Q&A Agent", "type": "ai_languageModel", "index": 0 } ] ] },
+    "Q&A Memory (last 2)": { "ai_memory": [ [ { "node": "News Q&A Agent", "type": "ai_memory", "index": 0 } ] ] },
+    "Tool: afaqs Latest": { "ai_tool": [ [ { "node": "News Q&A Agent", "type": "ai_tool", "index": 0 } ] ] },
+    "Tool: Industry News Search": { "ai_tool": [ [ { "node": "News Q&A Agent", "type": "ai_tool", "index": 0 } ] ] },
+    "Tool: Open Article": { "ai_tool": [ [ { "node": "News Q&A Agent", "type": "ai_tool", "index": 0 } ] ] },
+    "News Q&A Agent": { "main": [ [ { "node": "Route Reply", "type": "main", "index": 0 } ] ] },
+    "Route Reply": {
+      "main": [
+        [ { "node": "Telegram Reply", "type": "main", "index": 0 } ],
+        [ { "node": "WhatsApp Reply", "type": "main", "index": 0 } ]
+      ]
+    },
+    "When Called by Lead-Gen": { "main": [ [ { "node": "Read Leads", "type": "main", "index": 0 } ] ] },
+    "Read Leads": { "main": [ [ { "node": "Only New Leads", "type": "main", "index": 0 } ] ] }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  }
+}

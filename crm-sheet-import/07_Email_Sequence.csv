@@ -1,0 +1,6 @@
+Person_ID,To_Email,Person_Name,Company,Gmail_Thread_Id,Gmail_Msg_Id,Email1_Status,Email1_Sent_At,Email1_SubjectVariant,Email2_Status,Email2_Sent_At,Email3_Status,Email3_Sent_At,Reply_Detected_At,Reply_Text,Reply_Tag,Bounce_Status,Opens,Last_Open_At,Lead_Stage,Last_Updated
+p001,aditi.rao@tiltbrand.in,Aditi Rao,Tilt Brand Solutions,thread_sample_001,msg_sample_001,sent,2026-06-19T06:00:00Z,A,,,,,2026-06-21T11:00:00Z,"Sample reply: interesting, send more info on pricing.",inquiry,,3,2026-06-20T09:00:00Z,inquiry,2026-06-21T11:00:00Z
+p002,rohan.mehta@nativestudios.in,Rohan Mehta,Native Studios,,,,,,,,,,,,,,0,,new,2026-06-19T10:00:00Z
+p003,sana.khan@ogilvy.com,Sana Khan,Ogilvy India,thread_sample_003,msg_sample_003,sent,2026-06-10T06:00:00Z,B,sent,2026-06-13T06:00:00Z,,,,,,,2,2026-06-12T08:00:00Z,no_interest,2026-06-18T10:00:00Z
+p004,karan.desai@dentsucreative.com,Karan Desai,Dentsu Creative,,,,,,,,,,,,,,0,,new,2026-06-21T10:00:00Z
+p005,priya.nair@lowelintas.com,Priya Nair,Lowe Lintas,thread_sample_002,msg_sample_002,sent,2026-05-10T06:00:00Z,A,sent,2026-05-13T06:00:00Z,sent,2026-05-16T06:00:00Z,2026-06-14T15:30:00Z,"Sample reply: traveling till next month, connect after that.",connect_later,,1,2026-05-12T07:00:00Z,connect_later,2026-06-14T15:30:00Z

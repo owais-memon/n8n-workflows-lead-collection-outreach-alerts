@@ -1,0 +1,600 @@
+{
+  "name": "WF2 — Telegram Callback Handler (Resonance BD)",
+  "nodes": [
+    {
+      "id": "33333333-3333-4333-8333-333333333001",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        100,
+        40
+      ],
+      "parameters": {
+        "content": "## WF2 — Telegram Callback Handler\n\n**Webhook URL to register with Telegram:**\n`{n8n_base}/webhook/telegram-callback`\n\nRegister once with:\n```\ncurl -X POST https://api.telegram.org/bot<TOKEN>/setWebhook -d 'url=https://your-n8n-instance.example.com/webhook/telegram-callback'\n```\n\n**Handles three operator actions on draft comments:**\n- ✅ Posted → marks Status=comment_sent\n- ❌ Skip → marks Status=skipped_by_operator\n- ✏️ Edit → asks operator to reply with new text, then marks Status=comment_sent with edited comment\n\n**Also handles** any text reply to the bot's 'send me edited comment' message (matched by tracking_id in the quoted message).\n\n**Before activating:**\n1. Replace `<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>`\n2. Set env vars: TELEGRAM_BOT_TOKEN, TELEGRAM_OPERATOR_CHAT_ID\n3. Attach Google Sheets credential\n4. Activate (so the webhook URL becomes live)\n5. Run setWebhook curl above\n6. Test by tapping a button on a WF2-Main draft message",
+        "width": 700,
+        "height": 380,
+        "color": 7
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333002",
+      "name": "Webhook · Telegram",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        140,
+        480
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "telegram-callback",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333003",
+      "name": "Parse Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        380,
+        480
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const body = $input.first().json.body || {};\n\nif (body.callback_query) {\n  const cq = body.callback_query;\n  const [action, trackingId] = String(cq.data || '').split(':');\n  return [{\n    json: {\n      update_kind: 'callback',\n      callback_query_id: cq.id,\n      action: action || '',\n      tracking_id: trackingId || '',\n      chat_id: cq.message?.chat?.id || '',\n      original_message_id: cq.message?.message_id || '',\n      original_text: cq.message?.text || '',\n      from_user: cq.from?.username || cq.from?.first_name || ''\n    }\n  }];\n}\n\nif (body.message) {\n  const m = body.message;\n  const reply = m.reply_to_message;\n  let trackingId = '';\n  if (reply && reply.text) {\n    const match = reply.text.match(/trk_[a-z0-9_]+/i);\n    if (match) trackingId = match[0];\n  }\n  return [{\n    json: {\n      update_kind: trackingId ? 'edit_reply' : 'other_message',\n      chat_id: m.chat?.id || '',\n      message_id: m.message_id || '',\n      text: m.text || '',\n      tracking_id: trackingId,\n      from_user: m.from?.username || m.from?.first_name || ''\n    }\n  }];\n}\n\nreturn [{ json: { update_kind: 'unknown' } }];"
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333004",
+      "name": "Route by Kind",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        620,
+        480
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "r-cb",
+                    "leftValue": "={{ $json.update_kind }}",
+                    "rightValue": "callback",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "callback"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "r-edit",
+                    "leftValue": "={{ $json.update_kind }}",
+                    "rightValue": "edit_reply",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "edit_reply"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333005",
+      "name": "Route by Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        860,
+        380
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "r-posted",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "posted",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "posted"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "r-skip",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "skip",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "skip"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "r-edit",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "edit",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "edit"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333006",
+      "name": "Mark Posted",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1100,
+        240
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Commented_Posts",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Tracking_ID": "={{ $json.tracking_id }}",
+            "Status": "comment_sent",
+            "Comment_Timestamp": "={{ new Date().toISOString() }}"
+          },
+          "matchingColumns": [
+            "Tracking_ID"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333007",
+      "name": "Mark Skipped",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1100,
+        400
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Commented_Posts",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Tracking_ID": "={{ $json.tracking_id }}",
+            "Status": "skipped_by_operator",
+            "Comment_Timestamp": "={{ new Date().toISOString() }}"
+          },
+          "matchingColumns": [
+            "Tracking_ID"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333008",
+      "name": "Telegram: Ask for Edit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1100,
+        560
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $json.chat_id }}\",\n  \"parse_mode\": \"HTML\",\n  \"text\": \"✏️ <b>Reply to this message with your edited comment</b>\\n\\nTracking ID: <code>{{ $json.tracking_id }}</code>\",\n  \"reply_markup\": { \"force_reply\": true, \"selective\": true }\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333009",
+      "name": "Answer Callback Query",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1340,
+        400
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/answerCallbackQuery",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"callback_query_id\": \"{{ $('Parse Update').first().json.callback_query_id }}\",\n  \"text\": \"Got it ✓\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333010",
+      "name": "Apply Edited Comment",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        860,
+        620
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Commented_Posts",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Tracking_ID": "={{ $json.tracking_id }}",
+            "Status": "comment_sent",
+            "Comment_Posted": "={{ $json.text }}",
+            "Comment_Timestamp": "={{ new Date().toISOString() }}"
+          },
+          "matchingColumns": [
+            "Tracking_ID"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333011",
+      "name": "Telegram: Edit Confirmed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1100,
+        620
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $('Parse Update').first().json.chat_id }}\",\n  \"parse_mode\": \"HTML\",\n  \"text\": \"✅ Edited comment saved for <code>{{ $('Parse Update').first().json.tracking_id }}</code>.\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333012",
+      "name": "Append Touch_History",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1580,
+        400
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Touch_History",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Touch_ID": "={{ 'touch_' + Date.now() + '_' + Math.random().toString(36).slice(2,10) }}",
+            "Person_ID": "",
+            "Person_Name": "",
+            "Date": "={{ new Date().toISOString() }}",
+            "Channel": "telegram",
+            "Direction": "inbound",
+            "Content_Summary": "=Operator action: {{ $('Parse Update').first().json.action || $('Parse Update').first().json.update_kind }} (tracking_id={{ $('Parse Update').first().json.tracking_id }})",
+            "Outcome": "",
+            "Workflow_Source": "WF2"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333013",
+      "name": "Respond OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1820,
+        480
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"ok\": true }",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook · Telegram": {
+      "main": [
+        [
+          {
+            "node": "Parse Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Update": {
+      "main": [
+        [
+          {
+            "node": "Route by Kind",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Kind": {
+      "main": [
+        [
+          {
+            "node": "Route by Action",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Apply Edited Comment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Action": {
+      "main": [
+        [
+          {
+            "node": "Mark Posted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Skipped",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: Ask for Edit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Posted": {
+      "main": [
+        [
+          {
+            "node": "Answer Callback Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Skipped": {
+      "main": [
+        [
+          {
+            "node": "Answer Callback Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: Ask for Edit": {
+      "main": [
+        [
+          {
+            "node": "Answer Callback Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Callback Query": {
+      "main": [
+        [
+          {
+            "node": "Append Touch_History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Edited Comment": {
+      "main": [
+        [
+          {
+            "node": "Telegram: Edit Confirmed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: Edit Confirmed": {
+      "main": [
+        [
+          {
+            "node": "Append Touch_History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Touch_History": {
+      "main": [
+        [
+          {
+            "node": "Respond OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  }
+}

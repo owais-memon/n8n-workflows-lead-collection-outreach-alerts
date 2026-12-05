@@ -1,0 +1,261 @@
+{
+  "id": "JsLeVeU18omEsRHg",
+  "name": "Gmail Multi-Inbox Sender (Resonance BD)",
+  "active": false,
+  "nodes": [
+    {
+      "id": "d4f871ba-94c3-49e8-aa67-e8b8844e4845",
+      "name": "Branch Math Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, -180],
+      "parameters": {
+        "height": 260,
+        "width": 420,
+        "color": 5,
+        "content": "## Branch Math\n`_branch = idx*2 + (operation==='reply' ? 1 : 0)`\n\n`idx` comes from the hardcoded inbox map in **Map Inbox → Branch** (currently only `your-email@example.com` → 0; add Secondary/Tertiary entries once their addresses are known).\n\nOutputs 4/5 on **Route to Inbox** are forward-scaffolding for a future Gmail 3 pair (not built yet — only a 2nd `gmailOAuth2` credential exists so far) and currently fall through to **Unknown Branch**, same as an unrecognized inbox address (`_branch=-1`)."
+      }
+    },
+    {
+      "id": "623bfb02-b241-4e8a-b07a-0986f99bed09",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [-200, 300],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "bc3cdafc-5489-4e3d-83ee-c4630fc37b31",
+      "name": "Map Inbox → Branch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [40, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const map = { 'your-email@example.com': 0 };\n\nconst items = $input.all();\n\nreturn items.map((item) => {\n  const j = item.json;\n  const normalizedInbox = (j.inbox || '').toString().trim().toLowerCase();\n  const idx = map[normalizedInbox];\n\n  if (idx === undefined) {\n    return {\n      json: {\n        ok: false,\n        error: 'unknown_inbox',\n        _branch: -1,\n        operation: j.operation,\n        inbox: j.inbox,\n        to: j.to,\n        subject: j.subject,\n        body: j.body,\n        messageId: j.messageId,\n        person_id: j.person_id\n      }\n    };\n  }\n\n  const _branch = idx * 2 + (j.operation === 'reply' ? 1 : 0);\n\n  return {\n    json: {\n      operation: j.operation,\n      inbox: j.inbox,\n      to: j.to,\n      subject: j.subject,\n      body: j.body,\n      messageId: j.messageId,\n      person_id: j.person_id,\n      _branch\n    }\n  };\n});"
+      }
+    },
+    {
+      "id": "0b917775-1e27-48f5-8770-d704176521e8",
+      "name": "Route to Inbox",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [300, 300],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "strict" },
+                "conditions": [
+                  { "id": "r-branch-0", "leftValue": "={{ $json._branch }}", "rightValue": 0, "operator": { "type": "number", "operation": "equals" } }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Inbox 1 · Send"
+            },
+            {
+              "conditions": {
+                "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "strict" },
+                "conditions": [
+                  { "id": "r-branch-1", "leftValue": "={{ $json._branch }}", "rightValue": 1, "operator": { "type": "number", "operation": "equals" } }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Inbox 1 · Reply"
+            },
+            {
+              "conditions": {
+                "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "strict" },
+                "conditions": [
+                  { "id": "r-branch-2", "leftValue": "={{ $json._branch }}", "rightValue": 2, "operator": { "type": "number", "operation": "equals" } }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Inbox 2 · Send"
+            },
+            {
+              "conditions": {
+                "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "strict" },
+                "conditions": [
+                  { "id": "r-branch-3", "leftValue": "={{ $json._branch }}", "rightValue": 3, "operator": { "type": "number", "operation": "equals" } }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Inbox 2 · Reply"
+            },
+            {
+              "conditions": {
+                "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "strict" },
+                "conditions": [
+                  { "id": "r-branch-4", "leftValue": "={{ $json._branch }}", "rightValue": 4, "operator": { "type": "number", "operation": "equals" } }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Inbox 3 · Send (reserved)"
+            },
+            {
+              "conditions": {
+                "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "strict" },
+                "conditions": [
+                  { "id": "r-branch-5", "leftValue": "={{ $json._branch }}", "rightValue": 5, "operator": { "type": "number", "operation": "equals" } }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Inbox 3 · Reply (reserved)"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Unknown / Unmapped"
+        }
+      }
+    },
+    {
+      "id": "4344d5d2-1cf8-4206-bdd0-cb87bf15f238",
+      "name": "Gmail 1 · Send",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [580, -60],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.body }}",
+        "options": { "appendAttribution": false }
+      },
+      "credentials": {
+        "gmailOAuth2": { "id": "ghkKIghDdiuZJcRt", "name": "Gmail Primary (Resonance BD)" }
+      }
+    },
+    {
+      "id": "a940b837-a793-4ead-ae18-100776e1a891",
+      "name": "Gmail 1 · Reply",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [580, 120],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "resource": "message",
+        "operation": "reply",
+        "messageId": "={{ $json.messageId }}",
+        "message": "={{ $json.body }}",
+        "options": { "appendAttribution": false }
+      },
+      "credentials": {
+        "gmailOAuth2": { "id": "ghkKIghDdiuZJcRt", "name": "Gmail Primary (Resonance BD)" }
+      }
+    },
+    {
+      "id": "ee51c42e-2446-43af-b4ae-4bc9a2567b9a",
+      "name": "Gmail 2 · Send",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [580, 300],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.body }}",
+        "options": { "appendAttribution": false }
+      },
+      "credentials": {
+        "gmailOAuth2": { "id": "99uy0YIntfRscVBG", "name": "Gmail Secondary (Resonance BD)" }
+      }
+    },
+    {
+      "id": "a346e665-c14d-4daf-a1f8-870461dca2ab",
+      "name": "Gmail 2 · Reply",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [580, 480],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "resource": "message",
+        "operation": "reply",
+        "messageId": "={{ $json.messageId }}",
+        "message": "={{ $json.body }}",
+        "options": { "appendAttribution": false }
+      },
+      "credentials": {
+        "gmailOAuth2": { "id": "99uy0YIntfRscVBG", "name": "Gmail Secondary (Resonance BD)" }
+      }
+    },
+    {
+      "id": "feee02df-c314-471e-a3f9-6b4a4fc0e69b",
+      "name": "Unknown Branch",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [580, 660],
+      "parameters": {}
+    },
+    {
+      "id": "cd7b8f3b-b925-404a-b556-d3ceed7491d2",
+      "name": "Normalize Send Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const items = $input.all();\nconst firedFrom = $prevNode.name;\nconst isUnknown = firedFrom === 'Unknown Branch';\nconst mapNode = $('Map Inbox → Branch').first().json;\n\nreturn items.map((item) => {\n  const j = item.json;\n  const ok = !isUnknown && !!(j.id || j.threadId);\n\n  const out = {\n    ok,\n    gmail_message_id: ok ? (j.id || '') : '',\n    gmail_thread_id: ok ? (j.threadId || '') : '',\n    inbox: mapNode.inbox,\n    operation: mapNode.operation\n  };\n\n  if (!ok) {\n    out.error = j.error || 'unknown_inbox';\n  }\n\n  return { json: out };\n});"
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [[{ "node": "Map Inbox → Branch", "type": "main", "index": 0 }]]
+    },
+    "Map Inbox → Branch": {
+      "main": [[{ "node": "Route to Inbox", "type": "main", "index": 0 }]]
+    },
+    "Route to Inbox": {
+      "main": [
+        [{ "node": "Gmail 1 · Send", "type": "main", "index": 0 }],
+        [{ "node": "Gmail 1 · Reply", "type": "main", "index": 0 }],
+        [{ "node": "Gmail 2 · Send", "type": "main", "index": 0 }],
+        [{ "node": "Gmail 2 · Reply", "type": "main", "index": 0 }],
+        [{ "node": "Unknown Branch", "type": "main", "index": 0 }],
+        [{ "node": "Unknown Branch", "type": "main", "index": 0 }],
+        [{ "node": "Unknown Branch", "type": "main", "index": 0 }]
+      ]
+    },
+    "Gmail 1 · Send": {
+      "main": [[{ "node": "Normalize Send Result", "type": "main", "index": 0 }]]
+    },
+    "Gmail 1 · Reply": {
+      "main": [[{ "node": "Normalize Send Result", "type": "main", "index": 0 }]]
+    },
+    "Gmail 2 · Send": {
+      "main": [[{ "node": "Normalize Send Result", "type": "main", "index": 0 }]]
+    },
+    "Gmail 2 · Reply": {
+      "main": [[{ "node": "Normalize Send Result", "type": "main", "index": 0 }]]
+    },
+    "Unknown Branch": {
+      "main": [[{ "node": "Normalize Send Result", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true
+  }
+}

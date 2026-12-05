@@ -1,0 +1,403 @@
+{
+  "name": "WF2 — Followup Notifier (Resonance BD)",
+  "nodes": [
+    {
+      "id": "55555555-5555-4555-8555-555555555001",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        100,
+        40
+      ],
+      "parameters": {
+        "content": "## WF2 — Followup Notifier\n\n**Schedule:** Hourly, time-gated (11–20 IST Mon–Sat).\n\n**What it does:**\n- Reads Commented_Posts where Follow_Up_Send_Date ≤ now AND Follow_Up_Notified_To_You = no\n- Sends Telegram message with the LLM-drafted DM suggestion + person context\n- Marks Follow_Up_Notified_To_You = yes\n- Logs to Touch_History (outbound suggestion)\n\nThe operator copies the suggested DM, pastes on LinkedIn, sends manually.\n\n**Before activating:**\n1. Replace `<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>` and `<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>`\n2. Set env vars: TELEGRAM_BOT_TOKEN, TELEGRAM_OPERATOR_CHAT_ID\n3. Attach Google Sheets credential\n4. Activate",
+        "width": 700,
+        "height": 280,
+        "color": 7
+      }
+    },
+    {
+      "id": "55555555-5555-4555-8555-555555555002",
+      "name": "Schedule · Hourly",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        140,
+        380
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 * * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "55555555-5555-4555-8555-555555555003",
+      "name": "Read System_Status",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        380,
+        380
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "System_Status",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "55555555-5555-4555-8555-555555555004",
+      "name": "Time Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        620,
+        380
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const statusRows = $input.all().map(i => i.json);\nconst kill = statusRows.find(r => String(r.Status || '').toUpperCase() === 'STOP');\nif (kill) return [{ json: { should_proceed: false, reason: 'STOP' } }];\nconst now = new Date();\nconst istNow = new Date(now.getTime() + 5.5 * 3600000);\nconst h = istNow.getUTCHours();\nconst d = istNow.getUTCDay();\nif (d === 0) return [{ json: { should_proceed: false, reason: 'Sunday' } }];\nif (h < 11 || h >= 20) return [{ json: { should_proceed: false, reason: 'Outside hours' } }];\nreturn [{ json: { should_proceed: true } }];"
+      }
+    },
+    {
+      "id": "55555555-5555-4555-8555-555555555005",
+      "name": "Proceed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        860,
+        380
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "r1",
+              "leftValue": "={{ $json.should_proceed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "55555555-5555-4555-8555-555555555006",
+      "name": "Skipped",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        500
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "55555555-5555-4555-8555-555555555007",
+      "name": "Read Commented_Posts",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1100,
+        280
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Commented_Posts",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "55555555-5555-4555-8555-555555555008",
+      "name": "Filter Due Followups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        280
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const rows = $input.all().map(i => i.json);\nconst now = Date.now();\nconst out = [];\nfor (const r of rows) {\n  if (String(r.Follow_Up_Notified_To_You || '').toLowerCase() !== 'no') continue;\n  if (!r.Follow_Up_Send_Date) continue;\n  if (!r.Follow_Up_Draft) continue;\n  const t = new Date(r.Follow_Up_Send_Date).getTime();\n  if (!t) continue;\n  if (t > now) continue;\n  out.push({ json: r });\n}\nif (out.length === 0) {\n  out.push({ json: { no_pending: true } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "55555555-5555-4555-8555-555555555009",
+      "name": "Per-Followup Loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1580,
+        280
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "55555555-5555-4555-8555-555555555010",
+      "name": "Telegram · Followup Suggestion",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1580,
+        520
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $env.TELEGRAM_OPERATOR_CHAT_ID }}\",\n  \"parse_mode\": \"HTML\",\n  \"text\": \"🔔 <b>Follow-up due</b>\\n\\n<b>Person:</b> {{ $json.Person_Name }}\\n<b>LinkedIn:</b> <a href='{{ $json.Person_LinkedIn_URL }}'>profile</a>\\n<b>Their reply:</b> {{ JSON.stringify($json.Their_Response_Text || '') }}\\n<b>Sentiment:</b> {{ $json.Response_Sentiment }}\\n\\n<b>Suggested DM:</b>\\n<code>{{ $json.Follow_Up_Draft }}</code>\\n\\nCopy, edit if needed, send manually on LinkedIn DM.\\nRef: <code>{{ $json.Tracking_ID }}</code>\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "55555555-5555-4555-8555-555555555011",
+      "name": "Mark Notified",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1820,
+        520
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Commented_Posts",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Tracking_ID": "={{ $('Per-Followup Loop').first().json.Tracking_ID }}",
+            "Follow_Up_Notified_To_You": "yes"
+          },
+          "matchingColumns": [
+            "Tracking_ID"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "55555555-5555-4555-8555-555555555012",
+      "name": "Log Outbound Suggestion",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2060,
+        520
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Touch_History",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Touch_ID": "={{ 'touch_' + Date.now() + '_' + Math.random().toString(36).slice(2,10) }}",
+            "Person_ID": "",
+            "Person_Name": "={{ $('Per-Followup Loop').first().json.Person_Name }}",
+            "Date": "={{ new Date().toISOString() }}",
+            "Channel": "telegram",
+            "Direction": "outbound",
+            "Content_Summary": "=Followup DM suggested to operator (sentiment={{ $('Per-Followup Loop').first().json.Response_Sentiment }})",
+            "Outcome": "",
+            "Workflow_Source": "WF2"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Schedule · Hourly": {
+      "main": [
+        [
+          {
+            "node": "Read System_Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read System_Status": {
+      "main": [
+        [
+          {
+            "node": "Time Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Time Gate": {
+      "main": [
+        [
+          {
+            "node": "Proceed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Proceed?": {
+      "main": [
+        [
+          {
+            "node": "Read Commented_Posts",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Commented_Posts": {
+      "main": [
+        [
+          {
+            "node": "Filter Due Followups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Due Followups": {
+      "main": [
+        [
+          {
+            "node": "Per-Followup Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Per-Followup Loop": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Telegram · Followup Suggestion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram · Followup Suggestion": {
+      "main": [
+        [
+          {
+            "node": "Mark Notified",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Notified": {
+      "main": [
+        [
+          {
+            "node": "Log Outbound Suggestion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Outbound Suggestion": {
+      "main": [
+        [
+          {
+            "node": "Per-Followup Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  }
+}

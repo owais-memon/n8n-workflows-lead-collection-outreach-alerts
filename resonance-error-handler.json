@@ -1,0 +1,55 @@
+{
+  "name": "Resonance Error Handler",
+  "nodes": [
+    {
+      "id": "33330000-0000-4000-8000-000000000001",
+      "name": "On Workflow Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [260, 300],
+      "parameters": {}
+    },
+    {
+      "id": "33330000-0000-4000-8000-000000000002",
+      "name": "Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300],
+      "parameters": {
+        "jsCode": "const e = $input.first().json || {};\nconst wf = (e.workflow && e.workflow.name) || 'Unknown workflow';\nconst exId = (e.execution && e.execution.id) || 'n/a';\nconst node = (e.execution && e.execution.lastNodeExecuted) || 'n/a';\nconst msg = (e.execution && e.execution.error && e.execution.error.message) || 'Unknown error';\nconst url = (e.execution && e.execution.url) || '';\nconst text = `🚨 *n8n workflow failed*\\nWorkflow: ${wf}\\nFailed node: ${node}\\nExecution: ${exId}\\nError: ${msg}${url ? '\\n' + url : ''}`;\nreturn [{ json: { text } }];"
+      }
+    },
+    {
+      "id": "33330000-0000-4000-8000-000000000003",
+      "name": "Send Error Alert (Telegram)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [700, 300],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {}
+      }
+    },
+    {
+      "id": "33330000-0000-4000-8000-000000000004",
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [220, 120],
+      "parameters": {
+        "content": "## Error Handler\nSet as the **Error Workflow** of other workflows (Settings → Error Workflow). When any of them fails, this fires and sends a Telegram alert with the workflow name, failed node, execution ID and error.\n\nNeeds: Telegram credential on the send node + env var `TELEGRAM_CHAT_ID`.",
+        "width": 520,
+        "height": 150,
+        "color": 3
+      }
+    }
+  ],
+  "connections": {
+    "On Workflow Error": { "main": [ [ { "node": "Format Error", "type": "main", "index": 0 } ] ] },
+    "Format Error": { "main": [ [ { "node": "Send Error Alert (Telegram)", "type": "main", "index": 0 } ] ] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

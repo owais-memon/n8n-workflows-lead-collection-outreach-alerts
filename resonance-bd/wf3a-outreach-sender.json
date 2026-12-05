@@ -1,0 +1,707 @@
+{
+  "name": "WF3a — Outreach Sender (Resonance BD)",
+  "nodes": [
+    {
+      "id": "b0000001-0000-4000-8000-000000000001",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, -120],
+      "parameters": {
+        "content": "## WF3a — Outreach Sender\n\n**Schedule:** Daily 10:00 IST, Tue–Fri only. Time/holiday/STOP gated.\n\n**Flow:** read Master_Leads (by header name) + Email_Sequence + Suppression_List → build today's due queue (new email1 capped at daily_cap, follow-up2 @+14d, follow-up3 @+28d, lapse @+14d after e3) → per-company throttle → validate/flag → OpenAI copy (via WF0 router) → anti-AI + spam quality gate → review-mode approval OR auto-send via Gmail (email1 = new thread + tracking pixel; follow-ups = in-thread reply) → update sheets + Touch_History.\n\n**Before activating:**\n1. Replace `<<PASTE_CRM_WORKBOOK_ID>>` / `<<PASTE_LOGS_WORKBOOK_ID>>` in every Google Sheets node\n2. Create sheets: Email_Sequence, Suppression_List (LOGS); Email_Copy_Config, Lead_Responses (CRM); add Email_Stage column to Master_Leads\n3. Add `openai` service row to WF0 API_Credentials_Pool\n4. Set env vars: WF0_BASE_URL, TELEGRAM_BOT_TOKEN, TELEGRAM_OPERATOR_CHAT_ID\n5. Attach Google Sheets + Gmail OAuth credentials\n6. Paste email 1/2/3 prompts into Email_Copy_Config; set Send_Mode=review for ramp\n7. Set this workflow's Error Workflow = resonance-error-handler",
+        "width": 760,
+        "height": 360,
+        "color": 7
+      }
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000002",
+      "name": "Schedule · 10:00 IST Tue-Fri",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [-200, 320],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "0 10 * * 2,3,4,5" }]
+        }
+      }
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000003",
+      "name": "Read Config",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [40, 320],
+      "parameters": {
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Email_Copy_Config", "mode": "name" },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000004",
+      "name": "Read System_Status",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [260, 320],
+      "parameters": {
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "System_Status", "mode": "name" },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000005",
+      "name": "Read Indian_Holidays",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [480, 320],
+      "parameters": {
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Indian_Holidays", "mode": "name" },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000006",
+      "name": "Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 320],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg=($('Read Config').all().map(i=>i.json)[0])||{};\nconst st=$('Read System_Status').all().map(i=>i.json);\nif(st.find(r=>String(r.Status||'').toUpperCase()==='STOP'))return [{json:{should_proceed:false,reason:'STOP'}}];\nlet forced=false;\ntry{const a=$('When Called by Agent').all();if(a&&a.length)forced=(a[0].json&&a[0].json.force_run)!==false;}catch(e){forced=false;}\nconst now=new Date();\nconst ist=new Date(now.getTime()+5.5*3600000);\nif(!forced){\n const dow=ist.getUTCDay();\n if(![2,3,4,5].includes(dow))return [{json:{should_proceed:false,reason:'Not Tue-Fri'}}];\n const today=ist.toISOString().slice(0,10);\n const hol=$('Read Indian_Holidays').all().map(i=>i.json);\n if(hol.some(h=>String(h.Pause_Workflows||'').toUpperCase()==='TRUE'&&String(h.Date||'').slice(0,10)===today))return [{json:{should_proceed:false,reason:'Holiday'}}];\n}\nlet cap=50;\nconst we=String(cfg.Warmup_Enabled||'').toLowerCase()==='true';\nconst gl=cfg.Workflow_Go_Live_Date?new Date(cfg.Workflow_Go_Live_Date):null;\nif(we&&gl&&!isNaN(gl)){const dl=Math.floor((now-gl)/864e5);if(dl<30){const wk=Math.floor(dl/7);cap=[10,20,35,50][Math.min(wk,3)];}}\nreturn [{json:{should_proceed:true,daily_cap:cap,send_mode:String(cfg.Send_Mode||'auto').toLowerCase(),forced}}];"
+      }
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000007",
+      "name": "Proceed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [920, 320],
+      "parameters": {
+        "conditions": {
+          "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "loose" },
+          "conditions": [{ "id": "g1", "leftValue": "={{ $json.should_proceed }}", "rightValue": true, "operator": { "type": "boolean", "operation": "true", "singleValue": true } }],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000008",
+      "name": "Skipped",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1140, 480],
+      "parameters": {}
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000009",
+      "name": "Read Master_Leads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [1140, 200],
+      "parameters": {
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Master_Leads", "mode": "name" },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000010",
+      "name": "Read Email_Sequence",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [1360, 200],
+      "parameters": {
+        "documentId": { "__rl": true, "value": "<<PASTE_LOGS_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Email_Sequence", "mode": "name" },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000011",
+      "name": "Read Suppression_List",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [1580, 200],
+      "parameters": {
+        "documentId": { "__rl": true, "value": "<<PASTE_LOGS_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Suppression_List", "mode": "name" },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000012",
+      "name": "Build Queue",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1800, 200],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const leads=$('Read Master_Leads').all().map(i=>i.json);\nconst seqRows=$('Read Email_Sequence').all().map(i=>i.json);\nconst supRows=$('Read Suppression_List').all().map(i=>i.json);\nconst gate=$('Gate').first().json;\nconst cap=gate.daily_cap||50;\nconst sendMode=gate.send_mode||'auto';\nconst norm=s=>String(s==null?'':s).trim().toLowerCase().replace(/[^a-z0-9]/g,'');\nfunction pick(row,pats){const keys=Object.keys(row);for(const p of pats){const rx=new RegExp(p,'i');const k=keys.find(k=>rx.test(k.replace(/[^a-z0-9]/gi,'')));if(k&&String(row[k]).trim()!=='')return row[k];}return '';}\nconst suppressed=new Set(supRows.map(r=>norm(pick(r,['^email$','email']))).filter(Boolean));\nconst seqBy={};for(const s of seqRows){const pid=pick(s,['personid']);if(pid)seqBy[norm(pid)]=s;}\nconst now=Date.now();const D14=14*864e5;\nconst byPid={};for(const r of leads){const pid=norm(pick(r,['personid']));if(!pid)continue;const lu=new Date(pick(r,['lastupdated'])||0).getTime()||0;if(!byPid[pid]||lu>byPid[pid]._lu)byPid[pid]={...r,_lu:lu};}\nconst uniq=Object.values(byPid);\nconst out=[];const compUsed=new Set();let e1c=0;\nfunction mk(action,r,seq){return{json:{action,Person_ID:pick(r,['personid']),Person_Name:pick(r,['personname','^name$','fullname']),Designation:pick(r,['designation','title','role']),Company:pick(r,['companyname','company']),Company_Recent_Work:pick(r,['companyrecentwork','recentwork']),Personal_Work_Summary:pick(r,['personalworksummary','worksummary','summary']),Signal_Score:pick(r,['signalscore']),To_Email:String(pick(r,['emailwork','workemail'])||pick(r,['emailpersonal','personalemail'])||'').trim(),Gmail_Thread_Id:seq.Gmail_Thread_Id||'',Gmail_Msg_Id:seq.Gmail_Msg_Id||'',Email1_Body:seq.Email1_Body||'',Email2_Body:seq.Email2_Body||'',Opens:Number(seq.Opens||0),send_mode:sendMode}};}\nfor(const r of uniq){const pid=pick(r,['personid']);const npid=norm(pid);const stage=norm(pick(r,['emailstage','leadstage']));const company=pick(r,['companyname','company']);const name=pick(r,['personname','^name$','fullname']);const designation=pick(r,['designation','title','role']);const recent=pick(r,['companyrecentwork','recentwork']);const summary=pick(r,['personalworksummary','worksummary','summary']);const toEmail=String(pick(r,['emailwork','workemail'])||pick(r,['emailpersonal','personalemail'])||'').trim();const seq=seqBy[npid]||{};const e1=new Date(seq.Email1_Sent_At||0).getTime()||0;const e2=new Date(seq.Email2_Sent_At||0).getTime()||0;const e3=new Date(seq.Email3_Sent_At||0).getTime()||0;const replied=String(seq.Reply_Detected_At||'').trim()!=='';\nconst skipStages=['queued','responsepause','inquiry','interested','connectlater','referral','nointerest','suppressed','bounced','noemail','enrichfailed','reviving','lapsed','copyfailed','awaitingapproval'];\nif(replied)continue;\nif(e3&&(now-e3)>D14){out.push({json:{action:'mark_lapsed',Person_ID:pid,Person_Name:name,Email_Stage:'lapsed'}});continue;}\nif(e2&&(now-e2)>D14&&!e3){out.push(mk('send_email3',r,seq));continue;}\nif(e1&&(now-e1)>D14&&!e2){out.push(mk('send_email2',r,seq));continue;}\nif(e1)continue;\nif(stage&&stage!=='new'&&skipStages.includes(stage))continue;\nif(stage&&stage!=='new')continue;\nif(!toEmail){out.push({json:{action:'mark_no_email',Person_ID:pid,Person_Name:name,Email_Stage:'no_email'}});continue;}\nif(suppressed.has(norm(toEmail))){out.push({json:{action:'mark_suppressed',Person_ID:pid,Person_Name:name,Email_Stage:'suppressed'}});continue;}\nconst miss=[];if(!name)miss.push('name');if(!designation)miss.push('designation');if(!company)miss.push('company');if(!recent&&!summary)miss.push('work');\nif(miss.length){out.push({json:{action:'mark_enrich_failed',Person_ID:pid,Person_Name:name,Email_Stage:'enrich_failed',Flags:miss.map(m=>m+'_failed').join(',')}});continue;}\nconst ck=norm(company);if(compUsed.has(ck))continue;if(e1c>=cap)continue;compUsed.add(ck);e1c++;out.push(mk('send_email1',r,seq));}\nif(out.length===0)out.push({json:{action:'none'}});\nreturn out;"
+      }
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000013",
+      "name": "Route Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [2020, 200],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "loose" },
+                "conditions": [{ "id": "s-send", "leftValue": "={{ $json.action }}", "rightValue": "send_", "operator": { "type": "string", "operation": "startsWith" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "send"
+            },
+            {
+              "conditions": {
+                "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "loose" },
+                "conditions": [{ "id": "s-mark", "leftValue": "={{ $json.action }}", "rightValue": "mark_", "operator": { "type": "string", "operation": "startsWith" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "mark"
+            }
+          ]
+        },
+        "options": { "fallbackOutput": "extra" }
+      }
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000014",
+      "name": "Update Stage (Marks)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [2240, 360],
+      "parameters": {
+        "operation": "update",
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Master_Leads", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": { "Person_ID": "={{ $json.Person_ID }}", "Email_Stage": "={{ $json.Email_Stage }}" },
+          "matchingColumns": ["Person_ID"],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000015",
+      "name": "No Work",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [2240, 520],
+      "parameters": {}
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000016",
+      "name": "Per-Lead Loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [2240, 200],
+      "parameters": { "batchSize": 1, "options": {} }
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000017",
+      "name": "Jitter Wait",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2460, 360],
+      "parameters": { "amount": "={{ 15 + Math.floor(Math.random()*40) }}", "unit": "seconds" },
+      "webhookId": "3afb7e00-2527-4c18-bf9b-128c6b00d5e6"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000018",
+      "name": "Build Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2680, 360],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const d=$('Per-Lead Loop').first().json;\nconst cfg=($('Read Config').all().map(i=>i.json)[0])||{};\nconst sig=cfg.Signature||'Owais M\\nResonance Digital\\nGoregaon, Mumbai';\nconst optOut=cfg.Opt_Out_Line||\"No worries if the timing's off, just let me know and I'll keep out of your inbox.\";\nconst banned=cfg.Banned_Words||'stunning,amazing,loved,incredible,phenomenal,great work,great share,thanks for sharing,well said,fantastic,brilliant work,masterpiece';\nconst tmpl1=cfg.Email1_Prompt||'[[PASTE EMAIL 1 FORMAT/PROMPT IN Email_Copy_Config.Email1_Prompt]]';\nconst tmpl2=cfg.Email2_Prompt||'[[PASTE EMAIL 2 FORMAT/PROMPT]]';\nconst tmpl3=cfg.Email3_Prompt||'[[PASTE EMAIL 3 FORMAT/PROMPT]]';\nconst warm=Number(d.Opens||0)>=2;\nconst lead='LEAD CONTEXT\\nName: '+d.Person_Name+'\\nDesignation: '+d.Designation+'\\nCompany: '+d.Company+'\\nCompany recent work: '+d.Company_Recent_Work+'\\nTheir work / summary: '+d.Personal_Work_Summary;\nlet which='1',tmpl=tmpl1,prior='';\nif(d.action==='send_email2'){which='2';tmpl=tmpl2;prior='PREVIOUS EMAIL 1 (reference it, do not repeat):\\n'+d.Email1_Body;}\nif(d.action==='send_email3'){which='3';tmpl=tmpl3;prior='PREVIOUS EMAILS (reference, final nudge):\\nE1: '+d.Email1_Body+'\\nE2: '+d.Email2_Body;}\nconst system='You write short, sharp, peer-to-peer cold outreach emails for an Indian VFX/CG/AI studio (Resonance Digital) to agency/production-house creatives. Sound like a human peer, never like AI or a salesperson. Indian-English natural tone. No em-dashes. Banned words: '+banned+'. Must reference one SPECIFIC named project/campaign from the lead context (no generic praise). Keep the body tight (email 1: 60-110 words). Return ONLY valid JSON.';\nconst warmNote=warm?'\\nNOTE: This lead opened a prior email 2+ times but has not replied. Use a warmer \"you may have caught my earlier note\" angle.':'';\nconst ask=which==='1'?'Return JSON with keys: subjectA (string, <=6 words), subjectB (string, a distinct alternative <=6 words), body (string), ps (string, one-line P.S. referencing their latest specific work/post/award).':'Return JSON with keys: subjectA (string), subjectB (string, same as subjectA is fine for follow-ups), body (string, references the previous email), ps (string, short P.S.).';\nconst prompt='Write cold email #'+which+'.\\n\\n'+lead+'\\n\\n'+(prior?prior+'\\n\\n':'')+'EMAIL FORMAT / INSTRUCTIONS (from operator config):\\n'+tmpl+warmNote+'\\n\\nVary sentence structure so it does not look templated. Do NOT include a signature or opt-out line (added later). '+ask+' Output JSON only.';\nreturn [{json:{...d,which,prompt,system,signature:sig,opt_out:optOut,banned}}];"
+      }
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000019",
+      "name": "WF0 Claim · OpenAI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [2900, 360],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"openai\",\n  \"estimated_units\": 1\n}",
+        "options": { "timeout": 15000 }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000020",
+      "name": "OpenAI: Generate Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [3120, 360],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{ $json.api_key }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"{{ ($('Read Config').all().map(i=>i.json)[0]||{}).LLM_Model || 'gpt-4o' }}\",\n  \"temperature\": 0.8,\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [\n    { \"role\": \"system\", \"content\": {{ JSON.stringify($('Build Prompt').first().json.system) }} },\n    { \"role\": \"user\", \"content\": {{ JSON.stringify($('Build Prompt').first().json.prompt) }} }\n  ]\n}",
+        "options": { "timeout": 60000 }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000021",
+      "name": "WF0 Commit · OpenAI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [3340, 360],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · OpenAI').first().json.txn_id }}\"\n}",
+        "options": { "timeout": 15000 }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000022",
+      "name": "Quality Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3560, 360],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const d=$('Build Prompt').first().json;\nconst resp=$('OpenAI: Generate Email').first().json||{};\nlet raw=resp.choices&&resp.choices[0]&&resp.choices[0].message?resp.choices[0].message.content:'{}';\nlet p={};try{p=JSON.parse(raw);}catch(e){p={};}\nconst body=String(p.body||'').trim();\nconst ps=String(p.ps||'').trim();\nconst subjects=[p.subjectA,p.subjectB].filter(s=>s&&String(s).trim());\nconst subject=subjects.length?String(subjects[Math.floor(Math.random()*subjects.length)]).trim():'';\nconst variant=(subject===String(p.subjectA||'').trim())?'A':'B';\nconst banned=String(d.banned||'').split(',').map(b=>b.trim().toLowerCase()).filter(Boolean);\nconst low=(body+' '+ps).toLowerCase();\nconst fails=[];\nif(!body)fails.push('empty_body');\nif(!subject)fails.push('no_subject');\nif(body.includes('—'))fails.push('em_dash');\nconst wc=body.split(/\\s+/).filter(Boolean).length;\nif(wc>170)fails.push('too_long');\nfor(const b of banned){if(b&&low.includes(b)){fails.push('banned:'+b);}}\nconst spammy=['free','guarantee','click here','limited time','act now','100%','buy now','cheap','offer expires'];\nlet spam=0;for(const s of spammy){if(low.includes(s))spam++;}\nif(spam>=3)fails.push('spammy');\nconst pass=fails.length===0;\nconst optOut=String(d.opt_out||'');\nconst sig=String(d.signature||'');\nconst fullText=body+(ps?'\\n\\nP.S. '+ps:'')+'\\n\\n'+optOut+'\\n\\n'+sig;\nreturn [{json:{...d,quality_pass:pass,quality_fails:fails.join('; '),subject,subject_variant:variant,email_body:fullText,email_body_raw:body,email_ps:ps}}];"
+      }
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000023",
+      "name": "Quality Pass?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [3780, 360],
+      "parameters": {
+        "conditions": {
+          "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "loose" },
+          "conditions": [{ "id": "q1", "leftValue": "={{ $json.quality_pass }}", "rightValue": true, "operator": { "type": "boolean", "operation": "true", "singleValue": true } }],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000024",
+      "name": "Mark Copy Failed",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [4000, 540],
+      "parameters": {
+        "operation": "update",
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Master_Leads", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": { "Person_ID": "={{ $json.Person_ID }}", "Email_Stage": "copy_failed" },
+          "matchingColumns": ["Person_ID"],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000025",
+      "name": "Telegram · Copy Failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [4220, 540],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $env.TELEGRAM_OPERATOR_CHAT_ID }}\",\n  \"parse_mode\": \"HTML\",\n  \"text\": \"⚠️ <b>Email copy failed quality gate</b>\\n\\n<b>Lead:</b> {{ $json.Person_Name }} ({{ $json.Company }})\\n<b>Email #:</b> {{ $json.which }}\\n<b>Reasons:</b> {{ $json.quality_fails }}\\n\\nMarked Email_Stage=copy_failed. Review prompt/config.\"\n}",
+        "options": { "timeout": 15000 }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000026",
+      "name": "Review Mode?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [4000, 280],
+      "parameters": {
+        "conditions": {
+          "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "loose" },
+          "conditions": [{ "id": "rm1", "leftValue": "={{ $json.send_mode }}", "rightValue": "review", "operator": { "type": "string", "operation": "equals" } }],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000027",
+      "name": "Stage Draft (Email_Sequence)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [4220, 160],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": { "__rl": true, "value": "<<PASTE_LOGS_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Email_Sequence", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Person_ID": "={{ $json.Person_ID }}",
+            "Person_Name": "={{ $json.Person_Name }}",
+            "Company": "={{ $json.Company }}",
+            "To_Email": "={{ $json.To_Email }}",
+            "Tracking_Id": "={{ 'trk_' + Date.now() + '_' + Math.random().toString(36).slice(2,8) }}",
+            "Email1_Subject": "={{ $json.subject }}",
+            "Email1_SubjectVariant": "={{ $json.subject_variant }}",
+            "Email1_Body": "={{ $json.email_body }}",
+            "Email1_Status": "draft_awaiting",
+            "Lead_Stage": "awaiting_approval",
+            "Last_Updated": "={{ new Date().toISOString() }}"
+          },
+          "matchingColumns": ["Person_ID"],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000028",
+      "name": "Telegram · Approval Request",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [4440, 160],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $env.TELEGRAM_OPERATOR_CHAT_ID }}\",\n  \"parse_mode\": \"HTML\",\n  \"text\": \"📧 <b>Draft email #{{ $json.which }}</b> for <b>{{ $json.Person_Name }}</b> ({{ $json.Company }})\\n\\n<b>Subject:</b> {{ $json.subject }}\\n\\n{{ JSON.stringify($json.email_body) }}\\n\\nRef: <code>{{ $json.Person_ID }}</code>\",\n  \"reply_markup\": { \"inline_keyboard\": [[ { \"text\": \"✅ Send\", \"callback_data\": \"emailsend:{{ $json.Person_ID }}\" }, { \"text\": \"✏️ Edit\", \"callback_data\": \"emailedit:{{ $json.Person_ID }}\" } ]] }\n}",
+        "options": { "timeout": 15000 }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000029",
+      "name": "Mark Awaiting Approval",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [4660, 160],
+      "parameters": {
+        "operation": "update",
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Master_Leads", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": { "Person_ID": "={{ $json.Person_ID }}", "Email_Stage": "awaiting_approval" },
+          "matchingColumns": ["Person_ID"],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000030",
+      "name": "Is Email1?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [4220, 360],
+      "parameters": {
+        "conditions": {
+          "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "loose" },
+          "conditions": [{ "id": "e1", "leftValue": "={{ $json.action }}", "rightValue": "send_email1", "operator": { "type": "string", "operation": "equals" } }],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000031",
+      "name": "Gmail · Send Email1",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [4440, 260],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.To_Email }}",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.email_body.replace(/\\n/g,'<br>') }}<img src=\"{{ $env.WF0_BASE_URL }}/webhook/email-open?tid={{ $json.Person_ID }}\" width=\"1\" height=\"1\" alt=\"\" />",
+        "options": { "appendAttribution": false }
+      },
+      "onError": "continueRegularOutput",
+      "webhookId": "546e7d67-574c-488c-af6d-70b83a991195"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000032",
+      "name": "Append Email_Sequence (E1)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [4660, 260],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": { "__rl": true, "value": "<<PASTE_LOGS_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Email_Sequence", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Person_ID": "={{ $('Quality Gate').first().json.Person_ID }}",
+            "Person_Name": "={{ $('Quality Gate').first().json.Person_Name }}",
+            "Company": "={{ $('Quality Gate').first().json.Company }}",
+            "To_Email": "={{ $('Quality Gate').first().json.To_Email }}",
+            "Gmail_Thread_Id": "={{ $json.threadId }}",
+            "Gmail_Msg_Id": "={{ $json.id }}",
+            "Tracking_Id": "={{ 'trk_' + Date.now() + '_' + Math.random().toString(36).slice(2,8) }}",
+            "Email1_Subject": "={{ $('Quality Gate').first().json.subject }}",
+            "Email1_SubjectVariant": "={{ $('Quality Gate').first().json.subject_variant }}",
+            "Email1_Body": "={{ $('Quality Gate').first().json.email_body }}",
+            "Email1_Status": "sent",
+            "Email1_Sent_At": "={{ new Date().toISOString() }}",
+            "Lead_Stage": "contacted",
+            "Last_Updated": "={{ new Date().toISOString() }}"
+          },
+          "matchingColumns": ["Person_ID"],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000033",
+      "name": "Gmail · Reply Followup",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [4440, 460],
+      "parameters": {
+        "resource": "message",
+        "operation": "reply",
+        "messageId": "={{ $json.Gmail_Msg_Id }}",
+        "message": "={{ $json.email_body.replace(/\\n/g,'<br>') }}",
+        "options": { "appendAttribution": false }
+      },
+      "onError": "continueRegularOutput",
+      "webhookId": "cf3a48d7-5032-4f21-bcfe-a7cc46614240"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000034",
+      "name": "Update Email_Sequence (FU)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [4660, 460],
+      "parameters": {
+        "operation": "update",
+        "documentId": { "__rl": true, "value": "<<PASTE_LOGS_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Email_Sequence", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Person_ID": "={{ $('Quality Gate').first().json.Person_ID }}",
+            "Email2_Body": "={{ $('Quality Gate').first().json.which === '2' ? $('Quality Gate').first().json.email_body : $('Quality Gate').first().json.Email2_Body }}",
+            "Email2_Status": "={{ $('Quality Gate').first().json.which === '2' ? 'sent' : '' }}",
+            "Email2_Sent_At": "={{ $('Quality Gate').first().json.which === '2' ? new Date().toISOString() : '' }}",
+            "Email3_Body": "={{ $('Quality Gate').first().json.which === '3' ? $('Quality Gate').first().json.email_body : '' }}",
+            "Email3_Status": "={{ $('Quality Gate').first().json.which === '3' ? 'sent' : '' }}",
+            "Email3_Sent_At": "={{ $('Quality Gate').first().json.which === '3' ? new Date().toISOString() : '' }}",
+            "Last_Updated": "={{ new Date().toISOString() }}"
+          },
+          "matchingColumns": ["Person_ID"],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000035",
+      "name": "Update Master_Leads Stage",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [4880, 360],
+      "parameters": {
+        "operation": "update",
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Master_Leads", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Person_ID": "={{ $('Quality Gate').first().json.Person_ID }}",
+            "Email_Stage": "={{ $('Quality Gate').first().json.which === '1' ? 'contacted' : ($('Quality Gate').first().json.which === '2' ? 'followup1' : 'followup2') }}"
+          },
+          "matchingColumns": ["Person_ID"],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-000000000036",
+      "name": "Append Touch_History",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [5100, 360],
+      "parameters": {
+        "operation": "append",
+        "documentId": { "__rl": true, "value": "<<PASTE_LOGS_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Touch_History", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Touch_ID": "={{ 'touch_' + Date.now() + '_' + Math.random().toString(36).slice(2,10) }}",
+            "Person_ID": "={{ $('Quality Gate').first().json.Person_ID }}",
+            "Person_Name": "={{ $('Quality Gate').first().json.Person_Name }}",
+            "Date": "={{ new Date().toISOString() }}",
+            "Channel": "email",
+            "Direction": "outbound",
+            "Content_Summary": "=Email #{{ $('Quality Gate').first().json.which }} sent: {{ $('Quality Gate').first().json.subject }}",
+            "Outcome": "sent",
+            "Workflow_Source": "WF3a"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0000001-0000-4000-8000-0000000000a1",
+      "name": "When Called by Agent",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [-200, 120],
+      "parameters": { "inputSource": "passthrough" }
+    },
+    {
+      "id": "b0000001-0000-4000-8000-0000000000a2",
+      "name": "Respond to Caller",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [5320, 360],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "let due=0,sends=0;\ntry{const bq=$('Build Queue').all().map(i=>i.json);due=bq.filter(x=>x.action&&x.action!=='none').length;sends=bq.filter(x=>String(x.action||'').startsWith('send_')).length;}catch(e){}\nreturn [{json:{ok:true,workflow:'WF3a',due,sends,finished_at:new Date().toISOString()}}];"
+      }
+    }
+  ],
+  "connections": {
+    "Schedule · 10:00 IST Tue-Fri": { "main": [ [ { "node": "Read Config", "type": "main", "index": 0 } ] ] },
+    "Read Config": { "main": [ [ { "node": "Read System_Status", "type": "main", "index": 0 } ] ] },
+    "Read System_Status": { "main": [ [ { "node": "Read Indian_Holidays", "type": "main", "index": 0 } ] ] },
+    "Read Indian_Holidays": { "main": [ [ { "node": "Gate", "type": "main", "index": 0 } ] ] },
+    "Gate": { "main": [ [ { "node": "Proceed?", "type": "main", "index": 0 } ] ] },
+    "Proceed?": {
+      "main": [
+        [ { "node": "Read Master_Leads", "type": "main", "index": 0 } ],
+        [ { "node": "Skipped", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Read Master_Leads": { "main": [ [ { "node": "Read Email_Sequence", "type": "main", "index": 0 } ] ] },
+    "Read Email_Sequence": { "main": [ [ { "node": "Read Suppression_List", "type": "main", "index": 0 } ] ] },
+    "Read Suppression_List": { "main": [ [ { "node": "Build Queue", "type": "main", "index": 0 } ] ] },
+    "Build Queue": { "main": [ [ { "node": "Route Action", "type": "main", "index": 0 } ] ] },
+    "Route Action": {
+      "main": [
+        [ { "node": "Per-Lead Loop", "type": "main", "index": 0 } ],
+        [ { "node": "Update Stage (Marks)", "type": "main", "index": 0 } ],
+        [ { "node": "No Work", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Per-Lead Loop": {
+      "main": [
+        [ { "node": "Respond to Caller", "type": "main", "index": 0 } ],
+        [ { "node": "Jitter Wait", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Jitter Wait": { "main": [ [ { "node": "Build Prompt", "type": "main", "index": 0 } ] ] },
+    "Build Prompt": { "main": [ [ { "node": "WF0 Claim · OpenAI", "type": "main", "index": 0 } ] ] },
+    "WF0 Claim · OpenAI": { "main": [ [ { "node": "OpenAI: Generate Email", "type": "main", "index": 0 } ] ] },
+    "OpenAI: Generate Email": { "main": [ [ { "node": "WF0 Commit · OpenAI", "type": "main", "index": 0 } ] ] },
+    "WF0 Commit · OpenAI": { "main": [ [ { "node": "Quality Gate", "type": "main", "index": 0 } ] ] },
+    "Quality Gate": { "main": [ [ { "node": "Quality Pass?", "type": "main", "index": 0 } ] ] },
+    "Quality Pass?": {
+      "main": [
+        [ { "node": "Review Mode?", "type": "main", "index": 0 } ],
+        [ { "node": "Mark Copy Failed", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Mark Copy Failed": { "main": [ [ { "node": "Telegram · Copy Failed", "type": "main", "index": 0 } ] ] },
+    "Telegram · Copy Failed": { "main": [ [ { "node": "Per-Lead Loop", "type": "main", "index": 0 } ] ] },
+    "Review Mode?": {
+      "main": [
+        [ { "node": "Stage Draft (Email_Sequence)", "type": "main", "index": 0 } ],
+        [ { "node": "Is Email1?", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Stage Draft (Email_Sequence)": { "main": [ [ { "node": "Telegram · Approval Request", "type": "main", "index": 0 } ] ] },
+    "Telegram · Approval Request": { "main": [ [ { "node": "Mark Awaiting Approval", "type": "main", "index": 0 } ] ] },
+    "Mark Awaiting Approval": { "main": [ [ { "node": "Per-Lead Loop", "type": "main", "index": 0 } ] ] },
+    "Is Email1?": {
+      "main": [
+        [ { "node": "Gmail · Send Email1", "type": "main", "index": 0 } ],
+        [ { "node": "Gmail · Reply Followup", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Gmail · Send Email1": { "main": [ [ { "node": "Append Email_Sequence (E1)", "type": "main", "index": 0 } ] ] },
+    "Append Email_Sequence (E1)": { "main": [ [ { "node": "Update Master_Leads Stage", "type": "main", "index": 0 } ] ] },
+    "Gmail · Reply Followup": { "main": [ [ { "node": "Update Email_Sequence (FU)", "type": "main", "index": 0 } ] ] },
+    "Update Email_Sequence (FU)": { "main": [ [ { "node": "Update Master_Leads Stage", "type": "main", "index": 0 } ] ] },
+    "Update Master_Leads Stage": { "main": [ [ { "node": "Append Touch_History", "type": "main", "index": 0 } ] ] },
+    "Append Touch_History": { "main": [ [ { "node": "Per-Lead Loop", "type": "main", "index": 0 } ] ] },
+    "Update Stage (Marks)": { "main": [ [ { "node": "Respond to Caller", "type": "main", "index": 0 } ] ] },
+    "When Called by Agent": { "main": [ [ { "node": "Read Config", "type": "main", "index": 0 } ] ] },
+    "Skipped": { "main": [ [ { "node": "Respond to Caller", "type": "main", "index": 0 } ] ] },
+    "No Work": { "main": [ [ { "node": "Respond to Caller", "type": "main", "index": 0 } ] ] }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "executionTimeout": 3600
+  }
+}

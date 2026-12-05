@@ -1,0 +1,779 @@
+{
+  "name": "Infrastructure (Resonance BD)",
+  "nodes": [
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440101",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [200, 40],
+      "parameters": {
+        "content": "## Infrastructure — 3 independent flows\n\n**Flow A: WF0 Credential Router** — two webhook endpoints:\n- `POST /webhook/credential-router` — claim a credential (returns api_key + txn_id)\n- `POST /webhook/credential-router/commit` — mark txn as used (updates Used_This_Cycle)\n\n**Flow B: WF0 Credential Cycle Reset** — runs daily 00:01 IST, resets quota counters in API_Credentials_Pool.\n\n**Flow C: Self-Healing Error Handler** — set this workflow as the Error Workflow in all other workflows. Classifies errors into tiers (transient → auto-retry after 5 min; credential/unknown → Telegram alert) and logs every event to Workflow_Errors sheet.\n\n**Before activating:**\n1. Attach Google Sheets credential to all Sheets nodes\n2. Set env vars: TELEGRAM_BOT_TOKEN, TELEGRAM_OPERATOR_CHAT_ID\n3. Set workflow variable `n8nApiKey` (n8n API key — used by Error Handler to retry executions)\n4. Activate\n5. Copy this workflow's ID and set it as the Error Workflow in all other 4 workflows",
+        "width": 660,
+        "height": 320,
+        "color": 7
+      }
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440201",
+      "name": "Webhook · Claim",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [240, 460],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "credential-router",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440202",
+      "name": "Read Credentials Pool",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [460, 460],
+      "parameters": {
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "API_Credentials_Pool", "mode": "name" },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440203",
+      "name": "Read Cred Locks (pending)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [680, 460],
+      "parameters": {
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Cred_Locks", "mode": "name" },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440204",
+      "name": "Select Best Credential",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 460],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const req = $('Webhook · Claim').first().json.body || {};\nconst serviceName = String(req.service_name || '').toLowerCase().trim();\nconst estimatedUnits = parseInt(req.estimated_units) || 1;\n\nif (!serviceName) {\n  return [{\n    json: {\n      should_proceed: false,\n      error: 'Missing service_name in request body',\n      send_alert_to_operator: false\n    }\n  }];\n}\n\nconst allCreds = $('Read Credentials Pool').all().map(i => i.json);\nconst allLocks = $('Read Cred Locks (pending)').all().map(i => i.json);\n\nconst parseQuota = (q) => {\n  const s = String(q || '').toLowerCase();\n  if (s.includes('unlimited')) return 999999;\n  if (s.includes('trial')) return 999999;\n  const n = parseInt(s.split('/')[0]);\n  return isNaN(n) ? 0 : n;\n};\n\nconst matchesService = (c) =>\n  String(c.Service || '').toLowerCase().trim() === serviceName;\n\nconst pendingFor = (loginEmail) =>\n  allLocks\n    .filter(l =>\n      String(l.committed || '').toUpperCase() !== 'TRUE' &&\n      String(l.service || '').toLowerCase() === serviceName &&\n      l.login_email === loginEmail\n    )\n    .reduce((sum, l) => sum + (parseInt(l.estimated_units) || 1), 0);\n\nconst eligible = allCreds.filter(c => {\n  if (!matchesService(c)) return false;\n  if (c.Status !== 'active') return false;\n  const quota = parseQuota(c.Free_Quota_Total);\n  const used = parseInt(c.Used_This_Cycle) || 0;\n  const pending = pendingFor(c.Login_Email);\n  return (used + pending + estimatedUnits) <= quota;\n});\n\neligible.sort((a, b) => (parseInt(a.Priority) || 99) - (parseInt(b.Priority) || 99));\n\nconst generateTxnId = () =>\n  `txn_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;\n\nconst isoNow = new Date().toISOString();\n\nif (eligible.length > 0) {\n  const chosen = eligible[0];\n  return [{\n    json: {\n      should_proceed: true,\n      api_key: chosen.API_Key,\n      login_email: chosen.Login_Email,\n      service: serviceName,\n      estimated_units: estimatedUnits,\n      txn_id: generateTxnId(),\n      claimed_at: isoNow,\n      committed: 'FALSE'\n    }\n  }];\n}\n\nconst standby = allCreds.find(c =>\n  matchesService(c) && c.Status === 'standby'\n);\n\nif (standby) {\n  return [{\n    json: {\n      should_proceed: true,\n      api_key: standby.API_Key,\n      login_email: standby.Login_Email,\n      service: serviceName,\n      estimated_units: estimatedUnits,\n      txn_id: generateTxnId(),\n      claimed_at: isoNow,\n      committed: 'FALSE',\n      promoted_from_standby: true,\n      warning: 'Promoted standby; add more credentials soon'\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    should_proceed: false,\n    error: `All ${serviceName} credentials exhausted. Add new login or wait for cycle reset.`,\n    service: serviceName,\n    send_alert_to_operator: true\n  }\n}];"
+      }
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440205",
+      "name": "Should Proceed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [1140, 460],
+      "parameters": {
+        "conditions": {
+          "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond-claim-1",
+              "leftValue": "={{ $json.should_proceed }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440206",
+      "name": "Append Lock Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [1380, 360],
+      "parameters": {
+        "operation": "append",
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Cred_Locks", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "txn_id": "={{ $json.txn_id }}",
+            "service": "={{ $json.service }}",
+            "login_email": "={{ $json.login_email }}",
+            "estimated_units": "={{ $json.estimated_units }}",
+            "claimed_at": "={{ $json.claimed_at }}",
+            "committed": "FALSE"
+          },
+          "matchingColumns": [],
+          "schema": [
+            { "id": "txn_id", "displayName": "txn_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "service", "displayName": "service", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "login_email", "displayName": "login_email", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "estimated_units", "displayName": "estimated_units", "required": false, "defaultMatch": false, "display": true, "type": "number", "canBeUsedToMatch": true },
+            { "id": "claimed_at", "displayName": "claimed_at", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "committed", "displayName": "committed", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440207",
+      "name": "Respond · Credential Issued",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [1600, 360],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"should_proceed\": true,\n  \"api_key\": \"{{ $('Select Best Credential').first().json.api_key }}\",\n  \"login_email\": \"{{ $('Select Best Credential').first().json.login_email }}\",\n  \"service\": \"{{ $('Select Best Credential').first().json.service }}\",\n  \"txn_id\": \"{{ $('Select Best Credential').first().json.txn_id }}\",\n  \"estimated_units\": {{ $('Select Best Credential').first().json.estimated_units }}\n}",
+        "options": { "responseCode": 200 }
+      }
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440208",
+      "name": "Telegram · Pool Exhausted Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [1380, 580],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $env.TELEGRAM_OPERATOR_CHAT_ID }}\",\n  \"parse_mode\": \"HTML\",\n  \"text\": \"🚨 <b>Credential Pool Exhausted</b>\\n\\nService: <code>{{ $('Select Best Credential').first().json.service }}</code>\\n\\n{{ $('Select Best Credential').first().json.error }}\\n\\nAdd a new login to API_Credentials_Pool or wait for cycle reset.\"\n}",
+        "options": { "timeout": 15000 }
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440209",
+      "name": "Respond · Pool Exhausted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [1600, 580],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"should_proceed\": false,\n  \"service\": \"{{ $('Select Best Credential').first().json.service }}\",\n  \"error\": \"{{ $('Select Best Credential').first().json.error }}\"\n}",
+        "options": { "responseCode": 200 }
+      }
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440301",
+      "name": "Webhook · Commit",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [240, 900],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "credential-router/commit",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440302",
+      "name": "Read Cred Locks (find txn)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [460, 900],
+      "parameters": {
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Cred_Locks", "mode": "name" },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440303",
+      "name": "Read Credentials Pool (commit)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [680, 900],
+      "parameters": {
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "API_Credentials_Pool", "mode": "name" },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440304",
+      "name": "Compute Commit Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 900],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const req = $('Webhook · Commit').first().json.body || {};\nconst txnId = req.txn_id;\n\nif (!txnId) {\n  return [{ json: { ok: false, error: 'Missing txn_id', found: false } }];\n}\n\nconst allLocks = $('Read Cred Locks (find txn)').all().map(i => i.json);\nconst lock = allLocks.find(l => l.txn_id === txnId);\n\nif (!lock) {\n  return [{ json: { ok: false, error: `txn_id not found: ${txnId}`, found: false } }];\n}\n\nif (String(lock.committed || '').toUpperCase() === 'TRUE') {\n  return [{ json: { ok: false, error: `txn already committed: ${txnId}`, found: false, double_commit: true } }];\n}\n\nconst allCreds = $('Read Credentials Pool (commit)').all().map(i => i.json);\nconst cred = allCreds.find(c =>\n  String(c.Service || '').toLowerCase() === String(lock.service || '').toLowerCase() &&\n  c.Login_Email === lock.login_email\n);\n\nif (!cred) {\n  return [{\n    json: {\n      ok: false,\n      error: `Credential not found for service=${lock.service} login=${lock.login_email}`,\n      found: false\n    }\n  }];\n}\n\nconst units = parseInt(lock.estimated_units) || 1;\nconst oldUsed = parseInt(cred.Used_This_Cycle) || 0;\nconst newUsedCount = oldUsed + units;\n\nreturn [{\n  json: {\n    ok: true,\n    found: true,\n    service: lock.service,\n    login_email: lock.login_email,\n    txn_id: txnId,\n    new_used_count: newUsedCount,\n    last_used: new Date().toISOString()\n  }\n}];"
+      }
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440305",
+      "name": "Lock Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [1140, 900],
+      "parameters": {
+        "conditions": {
+          "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond-commit-1",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440306",
+      "name": "Update Credentials Pool",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [1380, 800],
+      "parameters": {
+        "operation": "update",
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "API_Credentials_Pool", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Login_Email": "={{ $json.login_email }}",
+            "Used_This_Cycle": "={{ $json.new_used_count }}",
+            "Last_Used": "={{ $json.last_used }}"
+          },
+          "matchingColumns": ["Login_Email"],
+          "schema": [
+            { "id": "Service", "displayName": "Service", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Login_Email", "displayName": "Login_Email", "required": false, "defaultMatch": true, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "API_Key", "displayName": "API_Key", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "Free_Quota_Total", "displayName": "Free_Quota_Total", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "Used_This_Cycle", "displayName": "Used_This_Cycle", "required": false, "defaultMatch": false, "display": true, "type": "number", "canBeUsedToMatch": false },
+            { "id": "Cycle_Reset_Date", "displayName": "Cycle_Reset_Date", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "Status", "displayName": "Status", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "Priority", "displayName": "Priority", "required": false, "defaultMatch": false, "display": true, "type": "number", "canBeUsedToMatch": false },
+            { "id": "Last_Used", "displayName": "Last_Used", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440307",
+      "name": "Mark Lock Committed",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [1600, 800],
+      "parameters": {
+        "operation": "update",
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Cred_Locks", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "txn_id": "={{ $json.txn_id }}",
+            "committed": "TRUE"
+          },
+          "matchingColumns": ["txn_id"],
+          "schema": [
+            { "id": "txn_id", "displayName": "txn_id", "required": false, "defaultMatch": true, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "service", "displayName": "service", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "login_email", "displayName": "login_email", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "estimated_units", "displayName": "estimated_units", "required": false, "defaultMatch": false, "display": true, "type": "number", "canBeUsedToMatch": false },
+            { "id": "claimed_at", "displayName": "claimed_at", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "committed", "displayName": "committed", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440308",
+      "name": "Respond · Committed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [1820, 800],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"ok\": true,\n  \"txn_id\": \"{{ $('Compute Commit Update').first().json.txn_id }}\",\n  \"service\": \"{{ $('Compute Commit Update').first().json.service }}\",\n  \"new_used_count\": {{ $('Compute Commit Update').first().json.new_used_count }}\n}",
+        "options": { "responseCode": 200 }
+      }
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440309",
+      "name": "Respond · Not Found",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [1380, 1020],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"ok\": false,\n  \"error\": \"{{ $('Compute Commit Update').first().json.error }}\"\n}",
+        "options": { "responseCode": 200 }
+      }
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440401",
+      "name": "Reset · README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [200, 1340],
+      "parameters": {
+        "content": "## Flow B — WF0 Credential Cycle Reset\n\n**Runs daily at 00:01 IST.**\n\nFor each row in `API_Credentials_Pool`:\n- If `Cycle_Reset_Date` ≤ today AND quota is daily/monthly:\n  - Reset `Used_This_Cycle` to 0\n  - Compute next `Cycle_Reset_Date` (+1 day for daily, +30 days for monthly)\n  - Flip `Status` from `exhausted` back to `active`\n- Skip `unlimited` and `trial` quotas (no automated reset)\n- Send a Telegram summary if any resets happened",
+        "width": 600,
+        "height": 220,
+        "color": 6
+      }
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440402",
+      "name": "Reset · Schedule · Daily 00:01 IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [240, 1680],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "1 0 * * *" }]
+        }
+      }
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440403",
+      "name": "Reset · Read Credentials Pool",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [460, 1680],
+      "parameters": {
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "API_Credentials_Pool", "mode": "name" },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440404",
+      "name": "Reset · Compute Resets Due",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 1680],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const allCreds = $input.all().map(i => i.json);\n\nconst now = new Date();\nconst todayStr = now.toISOString().slice(0, 10);\n\nconst updates = [];\nconst skipped = [];\n\nfor (const cred of allCreds) {\n  const resetRaw = cred.Cycle_Reset_Date;\n  if (!resetRaw) { skipped.push({ login: cred.Login_Email, reason: 'no_reset_date' }); continue; }\n\n  const resetDate = new Date(resetRaw);\n  if (isNaN(resetDate.getTime())) { skipped.push({ login: cred.Login_Email, reason: 'bad_date' }); continue; }\n\n  const resetDateStr = resetDate.toISOString().slice(0, 10);\n  if (resetDateStr > todayStr) { continue; }\n\n  const quotaStr = String(cred.Free_Quota_Total || '').toLowerCase();\n\n  let nextResetDate;\n  if (quotaStr.includes('unlimited') || quotaStr.includes('trial')) {\n    continue;\n  } else if (quotaStr.includes('day')) {\n    const next = new Date(now);\n    next.setDate(next.getDate() + 1);\n    nextResetDate = next.toISOString().slice(0, 10);\n  } else if (quotaStr.includes('month')) {\n    const next = new Date(now);\n    next.setDate(next.getDate() + 30);\n    nextResetDate = next.toISOString().slice(0, 10);\n  } else {\n    skipped.push({ login: cred.Login_Email, reason: 'unknown_cycle: ' + quotaStr });\n    continue;\n  }\n\n  const wasExhausted = (cred.Status === 'exhausted');\n  const newStatus = wasExhausted ? 'active' : cred.Status;\n\n  updates.push({\n    Login_Email: cred.Login_Email,\n    service: cred.Service,\n    was_exhausted: wasExhausted,\n    old_used: parseInt(cred.Used_This_Cycle) || 0,\n    Used_This_Cycle: 0,\n    Cycle_Reset_Date: nextResetDate,\n    Status: newStatus\n  });\n}\n\nif (updates.length === 0) {\n  return [{ json: { reset_count: 0, skipped, no_updates: true } }];\n}\n\nreturn updates.map(u => ({ json: u }));"
+      }
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440405",
+      "name": "Reset · Any Resets Due?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [900, 1680],
+      "parameters": {
+        "conditions": {
+          "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "loose" },
+          "conditions": [
+            {
+              "id": "cond-reset-1",
+              "leftValue": "={{ $json.no_updates }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "notEquals", "singleValue": false }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440406",
+      "name": "Reset · Update Pool Rows",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [1140, 1580],
+      "parameters": {
+        "operation": "update",
+        "documentId": { "__rl": true, "value": "<<PASTE_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "API_Credentials_Pool", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Login_Email": "={{ $json.Login_Email }}",
+            "Used_This_Cycle": "={{ $json.Used_This_Cycle }}",
+            "Cycle_Reset_Date": "={{ $json.Cycle_Reset_Date }}",
+            "Status": "={{ $json.Status }}"
+          },
+          "matchingColumns": ["Login_Email"],
+          "schema": [
+            { "id": "Service", "displayName": "Service", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Login_Email", "displayName": "Login_Email", "required": false, "defaultMatch": true, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Used_This_Cycle", "displayName": "Used_This_Cycle", "required": false, "defaultMatch": false, "display": true, "type": "number", "canBeUsedToMatch": false },
+            { "id": "Cycle_Reset_Date", "displayName": "Cycle_Reset_Date", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "Status", "displayName": "Status", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440407",
+      "name": "Reset · Aggregate Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1360, 1580],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const items = $input.all().map(i => i.json);\n\nconst total = items.length;\nconst flipped = items.filter(i => i.was_exhausted === true);\nconst byService = {};\nfor (const i of items) {\n  const k = i.service || 'unknown';\n  byService[k] = (byService[k] || 0) + 1;\n}\n\nconst serviceLines = Object.entries(byService)\n  .map(([s, n]) => `• <code>${s}</code>: ${n} row${n > 1 ? 's' : ''}`)\n  .join('\\n');\n\nconst flippedLines = flipped\n  .map(f => `• <code>${f.service}</code> (${f.Login_Email})`)\n  .join('\\n');\n\nlet msg = `✅ <b>Credential Pool Daily Reset</b>\\n\\n<b>${total} row${total > 1 ? 's' : ''}</b> reset:\\n${serviceLines}`;\nif (flipped.length > 0) {\n  msg += `\\n\\n♻️ Flipped from exhausted → active:\\n${flippedLines}`;\n}\n\nreturn [{ json: { summary_text: msg, total_reset: total, flipped_count: flipped.length } }];"
+      }
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440408",
+      "name": "Reset · Telegram · Reset Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [1580, 1580],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $env.TELEGRAM_OPERATOR_CHAT_ID }}\",\n  \"parse_mode\": \"HTML\",\n  \"text\": \"{{ $json.summary_text }}\"\n}",
+        "options": { "timeout": 15000 }
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440409",
+      "name": "Reset · No Resets Today",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1140, 1800],
+      "parameters": {}
+    },
+
+    {
+      "id": "aa000000-0000-4000-8000-000000000001",
+      "name": "EH · Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [200, 2440],
+      "parameters": {
+        "content": "## Flow C — Self-Healing Error Handler\n\nSet this workflow as the **Error Workflow** in every other workflow's Settings panel.\n\n**Tier logic (code-based, no external API required):**\n- `transient` — 429, rate limit, timeout, ECONNRESET, ETIMEDOUT, network, ENOTFOUND → auto-wait 5 min then retry\n- `credential_issue` — 401, 403, unauthorized, api key, invalid key → Telegram alert (needs human to fix)\n- `unknown` — everything else → Telegram alert with full details\n\n**Requires:**\n- `TELEGRAM_BOT_TOKEN` and `TELEGRAM_OPERATOR_CHAT_ID` env vars\n- Workflow variable `n8nApiKey` = your n8n API key (used for retry endpoint)\n- Google Sheets credential on the Log nodes\n- `Workflow_Errors` tab in LOGS workbook with columns: logged_at, tier, wf_name, execution_id, failed_node, error_msg",
+        "width": 660,
+        "height": 280,
+        "color": 4
+      }
+    },
+
+    {
+      "id": "aa000000-0000-4000-8000-000000000002",
+      "name": "EH · On Workflow Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [260, 2800],
+      "parameters": {}
+    },
+
+    {
+      "id": "aa000000-0000-4000-8000-000000000003",
+      "name": "EH · Classify Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 2800],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const e = $input.first().json || {};\nconst wf = (e.workflow && e.workflow.name) || 'Unknown workflow';\nconst wfId = (e.workflow && e.workflow.id) || '';\nconst exId = (e.execution && e.execution.id) || '';\nconst node = (e.execution && e.execution.lastNodeExecuted) || 'n/a';\nconst msg = (e.execution && e.execution.error && e.execution.error.message) || 'Unknown error';\nconst url = (e.execution && e.execution.url) || '';\n\nconst m = msg.toLowerCase();\nlet tier;\nif (m.match(/429|rate.?limit|timeout|econnreset|etimedout|network|enotfound/)) {\n  tier = 'transient';\n} else if (m.match(/401|403|unauthori[zs]ed|api.?key|invalid.?key|credential/)) {\n  tier = 'credential_issue';\n} else {\n  tier = 'unknown';\n}\n\nreturn [{\n  json: {\n    tier,\n    wf_name: wf,\n    wf_id: wfId,\n    execution_id: exId,\n    failed_node: node,\n    error_msg: msg,\n    execution_url: url\n  }\n}];"
+      }
+    },
+
+    {
+      "id": "aa000000-0000-4000-8000-000000000004",
+      "name": "EH · Route by Tier",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [700, 2800],
+      "parameters": {
+        "conditions": {
+          "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "loose" },
+          "conditions": [
+            {
+              "id": "eh-tier-rule-1",
+              "leftValue": "={{ $json.tier }}",
+              "rightValue": "transient",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+
+    {
+      "id": "aa000000-0000-4000-8000-000000000005",
+      "name": "EH · Wait 5min",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [920, 2700],
+      "parameters": {
+        "resume": "timeInterval",
+        "unit": "minutes",
+        "amount": 5
+      }
+    },
+
+    {
+      "id": "aa000000-0000-4000-8000-000000000006",
+      "name": "EH · Retry Execution",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [1140, 2700],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://your-n8n-instance.example.com/api/v1/executions/{{ $('EH · Classify Error').first().json.execution_id }}/retry",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-N8N-API-KEY", "value": "={{ $env.N8N_SELF_API_KEY }}" }
+          ]
+        },
+        "options": { "timeout": 30000 }
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "aa000000-0000-4000-8000-000000000007",
+      "name": "EH · Telegram: Auto-Retried",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [1360, 2700],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $env.TELEGRAM_OPERATOR_CHAT_ID }}\",\n  \"parse_mode\": \"HTML\",\n  \"text\": \"♻️ <b>Auto-Retried (Transient Error)</b>\\n\\nWorkflow: {{ $('EH · Classify Error').first().json.wf_name }}\\nFailed node: {{ $('EH · Classify Error').first().json.failed_node }}\\nOriginal exec: <code>{{ $('EH · Classify Error').first().json.execution_id }}</code>\\nError was: {{ $('EH · Classify Error').first().json.error_msg }}\\n\\nRetried after 5 min delay. Check executions if it fails again.\"\n}",
+        "options": { "timeout": 15000 }
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "aa000000-0000-4000-8000-000000000008",
+      "name": "EH · Log: Transient",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [1580, 2700],
+      "parameters": {
+        "operation": "append",
+        "documentId": { "__rl": true, "value": "<<PASTE_LOGS_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Workflow_Errors", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "logged_at": "={{ $now.toISO() }}",
+            "tier": "={{ $('EH · Classify Error').first().json.tier }}",
+            "wf_name": "={{ $('EH · Classify Error').first().json.wf_name }}",
+            "execution_id": "={{ $('EH · Classify Error').first().json.execution_id }}",
+            "failed_node": "={{ $('EH · Classify Error').first().json.failed_node }}",
+            "error_msg": "={{ $('EH · Classify Error').first().json.error_msg }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            { "id": "logged_at", "displayName": "logged_at", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "tier", "displayName": "tier", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "wf_name", "displayName": "wf_name", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "execution_id", "displayName": "execution_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "failed_node", "displayName": "failed_node", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "error_msg", "displayName": "error_msg", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "aa000000-0000-4000-8000-000000000009",
+      "name": "EH · Format Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [920, 2920],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const d = $input.first().json;\nconst emoji = d.tier === 'credential_issue' ? '🔑' : '🚨';\nconst label = d.tier === 'credential_issue' ? 'Credential Issue' : 'Unknown Error';\nconst text = `${emoji} <b>n8n Workflow Error — ${label}</b>\\n\\nWorkflow: ${d.wf_name}\\nFailed node: ${d.failed_node}\\nExecution: <code>${d.execution_id}</code>\\nTier: ${d.tier}\\nError: ${d.error_msg}${d.execution_url ? '\\n' + d.execution_url : ''}`;\nreturn [{ json: { ...d, alert_text: text } }];"
+      }
+    },
+
+    {
+      "id": "aa000000-0000-4000-8000-000000000010",
+      "name": "EH · Telegram: Error Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [1140, 2920],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $env.TELEGRAM_OPERATOR_CHAT_ID }}\",\n  \"parse_mode\": \"HTML\",\n  \"text\": \"{{ $json.alert_text }}\"\n}",
+        "options": { "timeout": 15000 }
+      },
+      "onError": "continueRegularOutput"
+    },
+
+    {
+      "id": "aa000000-0000-4000-8000-000000000011",
+      "name": "EH · Log: Alert",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [1360, 2920],
+      "parameters": {
+        "operation": "append",
+        "documentId": { "__rl": true, "value": "<<PASTE_LOGS_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Workflow_Errors", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "logged_at": "={{ $now.toISO() }}",
+            "tier": "={{ $json.tier }}",
+            "wf_name": "={{ $json.wf_name }}",
+            "execution_id": "={{ $json.execution_id }}",
+            "failed_node": "={{ $json.failed_node }}",
+            "error_msg": "={{ $json.error_msg }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            { "id": "logged_at", "displayName": "logged_at", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "tier", "displayName": "tier", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "wf_name", "displayName": "wf_name", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "execution_id", "displayName": "execution_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "failed_node", "displayName": "failed_node", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "error_msg", "displayName": "error_msg", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    }
+
+  ],
+
+  "connections": {
+    "Webhook · Claim": { "main": [[{ "node": "Read Credentials Pool", "type": "main", "index": 0 }]] },
+    "Read Credentials Pool": { "main": [[{ "node": "Read Cred Locks (pending)", "type": "main", "index": 0 }]] },
+    "Read Cred Locks (pending)": { "main": [[{ "node": "Select Best Credential", "type": "main", "index": 0 }]] },
+    "Select Best Credential": { "main": [[{ "node": "Should Proceed?", "type": "main", "index": 0 }]] },
+    "Should Proceed?": {
+      "main": [
+        [{ "node": "Append Lock Row", "type": "main", "index": 0 }],
+        [{ "node": "Telegram · Pool Exhausted Alert", "type": "main", "index": 0 }]
+      ]
+    },
+    "Append Lock Row": { "main": [[{ "node": "Respond · Credential Issued", "type": "main", "index": 0 }]] },
+    "Telegram · Pool Exhausted Alert": { "main": [[{ "node": "Respond · Pool Exhausted", "type": "main", "index": 0 }]] },
+
+    "Webhook · Commit": { "main": [[{ "node": "Read Cred Locks (find txn)", "type": "main", "index": 0 }]] },
+    "Read Cred Locks (find txn)": { "main": [[{ "node": "Read Credentials Pool (commit)", "type": "main", "index": 0 }]] },
+    "Read Credentials Pool (commit)": { "main": [[{ "node": "Compute Commit Update", "type": "main", "index": 0 }]] },
+    "Compute Commit Update": { "main": [[{ "node": "Lock Found?", "type": "main", "index": 0 }]] },
+    "Lock Found?": {
+      "main": [
+        [{ "node": "Update Credentials Pool", "type": "main", "index": 0 }],
+        [{ "node": "Respond · Not Found", "type": "main", "index": 0 }]
+      ]
+    },
+    "Update Credentials Pool": { "main": [[{ "node": "Mark Lock Committed", "type": "main", "index": 0 }]] },
+    "Mark Lock Committed": { "main": [[{ "node": "Respond · Committed", "type": "main", "index": 0 }]] },
+
+    "Reset · Schedule · Daily 00:01 IST": { "main": [[{ "node": "Reset · Read Credentials Pool", "type": "main", "index": 0 }]] },
+    "Reset · Read Credentials Pool": { "main": [[{ "node": "Reset · Compute Resets Due", "type": "main", "index": 0 }]] },
+    "Reset · Compute Resets Due": { "main": [[{ "node": "Reset · Any Resets Due?", "type": "main", "index": 0 }]] },
+    "Reset · Any Resets Due?": {
+      "main": [
+        [{ "node": "Reset · Update Pool Rows", "type": "main", "index": 0 }],
+        [{ "node": "Reset · No Resets Today", "type": "main", "index": 0 }]
+      ]
+    },
+    "Reset · Update Pool Rows": { "main": [[{ "node": "Reset · Aggregate Summary", "type": "main", "index": 0 }]] },
+    "Reset · Aggregate Summary": { "main": [[{ "node": "Reset · Telegram · Reset Summary", "type": "main", "index": 0 }]] },
+
+    "EH · On Workflow Error": { "main": [[{ "node": "EH · Classify Error", "type": "main", "index": 0 }]] },
+    "EH · Classify Error": { "main": [[{ "node": "EH · Route by Tier", "type": "main", "index": 0 }]] },
+    "EH · Route by Tier": {
+      "main": [
+        [{ "node": "EH · Wait 5min", "type": "main", "index": 0 }],
+        [{ "node": "EH · Format Alert", "type": "main", "index": 0 }]
+      ]
+    },
+    "EH · Wait 5min": { "main": [[{ "node": "EH · Retry Execution", "type": "main", "index": 0 }]] },
+    "EH · Retry Execution": { "main": [[{ "node": "EH · Telegram: Auto-Retried", "type": "main", "index": 0 }]] },
+    "EH · Telegram: Auto-Retried": { "main": [[{ "node": "EH · Log: Transient", "type": "main", "index": 0 }]] },
+    "EH · Format Alert": { "main": [[{ "node": "EH · Telegram: Error Alert", "type": "main", "index": 0 }]] },
+    "EH · Telegram: Error Alert": { "main": [[{ "node": "EH · Log: Alert", "type": "main", "index": 0 }]] }
+  },
+
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  }
+}

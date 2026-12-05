@@ -1,0 +1,88 @@
+{
+  "name": "Command Center — Bulk Add Companies",
+  "nodes": [
+    {
+      "id": "bc000000-0000-4000-8000-000000000001",
+      "name": "When Called by Command Center",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [-200, 300],
+      "parameters": {
+        "inputSource": "jsonExample",
+        "jsonExample": "{\n  \"companies\": [\n    {\n      \"Company_Name\": \"Example Agency\",\n      \"Company_Type\": \"Creative Agency\",\n      \"Company_Website\": \"https://example.com\",\n      \"Company_LinkedIn_URL\": \"https://www.linkedin.com/company/example\"\n    }\n  ]\n}"
+      }
+    },
+    {
+      "id": "bc000000-0000-4000-8000-000000000002",
+      "name": "Expand Companies",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [40, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Accept the companies array from the caller (the Command Center agent).\nconst input = $input.first()?.json || {};\nlet list = input.companies;\nif (typeof list === 'string') { try { list = JSON.parse(list); } catch (e) { list = []; } }\nif (!Array.isArray(list)) list = [];\n\nconst clean = (v) => String(v == null ? '' : v).trim();\nconst rows = list\n  .map(c => ({\n    Company_Name: clean(c.Company_Name || c.name),\n    Company_Type: clean(c.Company_Type || c.type),\n    Company_Website: clean(c.Company_Website || c.website),\n    Company_LinkedIn_URL: clean(c.Company_LinkedIn_URL || c.linkedin),\n    Status: 'pending'\n  }))\n  .filter(r => r.Company_Name.length > 0);\n\nif (rows.length === 0) {\n  return [{ json: { __empty: true, Company_Name: '', Company_Type: '', Company_Website: '', Company_LinkedIn_URL: '', Status: 'pending' } }];\n}\nreturn rows.map(json => ({ json }));"
+      }
+    },
+    {
+      "id": "bc000000-0000-4000-8000-000000000003",
+      "name": "Append to Companies_Input",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [280, 300],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": { "__rl": true, "mode": "id", "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>" },
+        "sheetName": { "__rl": true, "mode": "name", "value": "Companies_Input" },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": ["Company_Name"],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "bc000000-0000-4000-8000-000000000004",
+      "name": "Summarize Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [520, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Count how many real companies were expanded (ignore the empty placeholder).\nconst expanded = $('Expand Companies').all().map(i => i.json).filter(r => r && !r.__empty && String(r.Company_Name||'').trim().length > 0);\nconst n = expanded.length;\nconst names = expanded.map(r => r.Company_Name).slice(0, 25);\nconst message = n === 0\n  ? 'No valid companies were provided (each needs at least a Company_Name). Nothing was queued.'\n  : `Queued ${n} compan${n === 1 ? 'y' : 'ies'} to Companies_Input with Status=pending. WF1 will enrich them on its next 15-minute poll (if active) and Telegram-ping you per company.`;\nreturn [{ json: { queued: n, status: n === 0 ? 'none' : 'queued', companies: names, message } }];"
+      }
+    },
+    {
+      "id": "bc000000-0000-4000-8000-000000000005",
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-220, 60],
+      "parameters": {
+        "width": 900,
+        "height": 200,
+        "content": "## Bulk Add Companies (called by Resonance Command Center)\nReceives `{ companies: [ {Company_Name, Company_Type, Company_Website, Company_LinkedIn_URL}, ... ] }` from the Command Center agent, appends them all to **Companies_Input** (Status=pending) in ONE run, and returns a queued count. This lets the agent queue a whole 'top 100' list in a single tool call instead of looping.\n\n**Setup:** set the Google Sheets credential on *Append to Companies_Input* and replace `<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>` with the real CRM workbook ID."
+      }
+    }
+  ],
+  "connections": {
+    "When Called by Command Center": {
+      "main": [[{ "node": "Expand Companies", "type": "main", "index": 0 }]]
+    },
+    "Expand Companies": {
+      "main": [[{ "node": "Append to Companies_Input", "type": "main", "index": 0 }]]
+    },
+    "Append to Companies_Input": {
+      "main": [[{ "node": "Summarize Result", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "errorWorkflow": "khzxRfY9UBUu8NWC",
+    "executionOrder": "v1"
+  }
+}

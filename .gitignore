@@ -1,0 +1,25 @@
+# Local IDE / Claude Agent Internal Memory & Permissions
+.claude/
+
+# Unrelated standalone webhook test (outside WF0-WF3 system)
+simple-webhook-echo.json
+
+# Environment Variables & Secrets
+.env
+.env.*
+!.env.example
+
+# Node dependencies (if running local builder scripts)
+node_modules/
+
+# Logs, Scratch & Local Helpers
+*.log
+scratch/
+powershell.cmd
+
+# OS Specific
+.DS_Store
+Thumbs.db
+ehthumbs.db
+[Dd]esktop.ini
+

@@ -1,0 +1,6 @@
+date,company,signal,whyItMatters,isWatchlist,sourceLink,status,rowKey
+2026-06-21,Zomato,Launching new festive-season brand campaign,New campaign likely needs ad film + post-production support,yes,https://example.com/sample-article-1,new,zomato|https://example.com/sample-article-1
+2026-06-21,Tata Motors,New EV launch film in production,Auto launch likely needs CG-heavy execution,no,https://example.com/sample-article-2,new,tatamotors|https://example.com/sample-article-2
+2026-06-20,Swiggy,Agency pitch win announced for FY27 creative mandate,New agency-of-record often means fresh production budget,yes,https://example.com/sample-article-3,new,swiggy|https://example.com/sample-article-3
+2026-06-19,Myntra,Rebrand campaign teased on social media,Rebrand campaigns typically involve multiple brand films,no,https://example.com/sample-article-4,new,myntra|https://example.com/sample-article-4
+2026-06-18,Netflix India,New original series greenlit for production,Series production often needs VFX/post vendors,yes,https://example.com/sample-article-5,new,netflixindia|https://example.com/sample-article-5

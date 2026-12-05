@@ -1,0 +1,20 @@
+{
+  "workflowId": "nIpYibCEJSkuvdeP",
+  "name": "Infrastructure (Resonance BD)",
+  "role": "WF0 — Router + Cycle Reset + Self-Healing Error Handler. This ID is the errorWorkflow for all 5 consolidated workflows.",
+  "deployed": "inactive",
+  "exportedAt": "2026-07-03",
+  "validation": { "profile": "runtime", "errors": 0, "note": "Valid. 20 non-blocking warnings (cachedResultName cosmetics, onError suggestions)." },
+  "settings": { "errorWorkflow": "nIpYibCEJSkuvdeP", "timezone": "Asia/Kolkata (reset branch)" },
+  "nodeCount": 40,
+  "branches": {
+    "credentialRouterClaim": "Webhook POST /credential-router -> Read API_Credentials_Pool + Cred_Locks -> Select Best Credential (Code) -> Should Proceed? IF -> Append Lock Row + Respond Issued | Telegram Pool-Exhausted Alert + Respond",
+    "credentialRouterCommit": "Webhook POST /credential-router/commit -> find txn -> Compute Commit Update (Code, idempotent) -> Lock Found? IF -> Update pool used + Mark Lock Committed + Respond | Respond Not Found",
+    "cycleReset": "Schedule daily 00:01 IST + 'Reset · When Called by Agent' executeWorkflowTrigger(1.2) -> Read pool -> Compute Resets Due (Code) -> Any Resets Due? IF -> Update rows + Telegram summary | NoOp",
+    "errorHandler": "errorTrigger -> Classify Error (Code: transient/credential_issue/unknown) -> Route by Tier IF -> Wait 5min + Retry (HTTP) + Telegram + Log | Format Alert (Code, execution.id/wf.name/error.message) + Telegram Alert + Log Workflow_Errors"
+  },
+  "credentials": { "googleSheetsOAuth2Api": "SDg7dl2pZyYOfRen (11 Sheets nodes)", "telegramHttpNodes": "env vars TELEGRAM_BOT_TOKEN / TELEGRAM_OPERATOR_CHAT_ID, no credential node" },
+  "sheetIds": { "poolAndLocks": "<<PASTE_CRM_WORKBOOK_ID>>", "errorLog": "<<PASTE_LOGS_WORKBOOK_ID>>", "sheets": ["API_Credentials_Pool", "Cred_Locks", "Workflow_Errors"] },
+  "authoritativeSource": "Live workflow nIpYibCEJSkuvdeP on https://your-n8n-instance.example.com. Full JSON: n8n_get_workflow(nIpYibCEJSkuvdeP, mode=full).",
+  "replacesLegacy": ["LYQzoYZafSvy3ykr (Credential Router)", "SZ7KCiA3UyK8Z9xi (Cycle Reset)", "khzxRfY9UBUu8NWC (Error Handler)"]
+}

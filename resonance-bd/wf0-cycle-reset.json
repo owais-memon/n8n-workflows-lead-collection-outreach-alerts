@@ -1,0 +1,166 @@
+{
+  "name": "WF0 — Credential Cycle Reset (Resonance BD)",
+  "nodes": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440401",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [200, 40],
+      "parameters": {
+        "content": "## WF0 — Credential Cycle Reset\n\n**Runs daily at 00:01 IST.**\n\nFor each row in `API_Credentials_Pool`:\n- If `Cycle_Reset_Date` ≤ today AND quota is daily/monthly:\n  - Reset `Used_This_Cycle` to 0\n  - Compute next `Cycle_Reset_Date` (+1 day for daily, +30 days for monthly)\n  - Flip `Status` from `exhausted` back to `active`\n- Skip `unlimited` and `trial` quotas (no automated reset)\n- Send a Telegram summary if any resets happened\n\n**Before activating:**\n1. Replace `<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>` in all Sheets nodes\n2. Set env vars: TELEGRAM_BOT_TOKEN, TELEGRAM_OPERATOR_CHAT_ID\n3. Attach Google Sheets credential\n4. Activate",
+        "width": 600,
+        "height": 280,
+        "color": 7
+      }
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440402",
+      "name": "Schedule · Daily 00:01 IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [240, 380],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "1 0 * * *" }]
+        }
+      }
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440403",
+      "name": "Read Credentials Pool",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [460, 380],
+      "parameters": {
+        "documentId": { "__rl": true, "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "API_Credentials_Pool", "mode": "name" },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440404",
+      "name": "Compute Resets Due",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 380],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const allCreds = $input.all().map(i => i.json);\n\nconst now = new Date();\nconst todayStr = now.toISOString().slice(0, 10);\n\nconst updates = [];\nconst skipped = [];\n\nfor (const cred of allCreds) {\n  const resetRaw = cred.Cycle_Reset_Date;\n  if (!resetRaw) { skipped.push({ login: cred.Login_Email, reason: 'no_reset_date' }); continue; }\n\n  const resetDate = new Date(resetRaw);\n  if (isNaN(resetDate.getTime())) { skipped.push({ login: cred.Login_Email, reason: 'bad_date' }); continue; }\n\n  const resetDateStr = resetDate.toISOString().slice(0, 10);\n  if (resetDateStr > todayStr) { continue; }\n\n  const quotaStr = String(cred.Free_Quota_Total || '').toLowerCase();\n\n  let nextResetDate;\n  if (quotaStr.includes('unlimited') || quotaStr.includes('trial')) {\n    continue;\n  } else if (quotaStr.includes('day')) {\n    const next = new Date(now);\n    next.setDate(next.getDate() + 1);\n    nextResetDate = next.toISOString().slice(0, 10);\n  } else if (quotaStr.includes('month')) {\n    const next = new Date(now);\n    next.setDate(next.getDate() + 30);\n    nextResetDate = next.toISOString().slice(0, 10);\n  } else {\n    skipped.push({ login: cred.Login_Email, reason: 'unknown_cycle: ' + quotaStr });\n    continue;\n  }\n\n  const wasExhausted = (cred.Status === 'exhausted');\n  const newStatus = wasExhausted ? 'active' : cred.Status;\n\n  updates.push({\n    Login_Email: cred.Login_Email,\n    service: cred.Service,\n    was_exhausted: wasExhausted,\n    old_used: parseInt(cred.Used_This_Cycle) || 0,\n    Used_This_Cycle: 0,\n    Cycle_Reset_Date: nextResetDate,\n    Status: newStatus\n  });\n}\n\nif (updates.length === 0) {\n  return [{ json: { reset_count: 0, skipped, no_updates: true } }];\n}\n\nreturn updates.map(u => ({ json: u }));"
+      }
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440405",
+      "name": "Any Resets Due?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [900, 380],
+      "parameters": {
+        "conditions": {
+          "options": { "version": 2, "leftValue": "", "caseSensitive": true, "typeValidation": "loose" },
+          "conditions": [
+            {
+              "id": "cond-reset-1",
+              "leftValue": "={{ $json.no_updates }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "notEquals", "singleValue": false }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440406",
+      "name": "Update Pool Rows",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [1140, 280],
+      "parameters": {
+        "operation": "update",
+        "documentId": { "__rl": true, "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "API_Credentials_Pool", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Login_Email": "={{ $json.Login_Email }}",
+            "Used_This_Cycle": "={{ $json.Used_This_Cycle }}",
+            "Cycle_Reset_Date": "={{ $json.Cycle_Reset_Date }}",
+            "Status": "={{ $json.Status }}"
+          },
+          "matchingColumns": ["Login_Email"],
+          "schema": [
+            { "id": "Service", "displayName": "Service", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Login_Email", "displayName": "Login_Email", "required": false, "defaultMatch": true, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Used_This_Cycle", "displayName": "Used_This_Cycle", "required": false, "defaultMatch": false, "display": true, "type": "number", "canBeUsedToMatch": false },
+            { "id": "Cycle_Reset_Date", "displayName": "Cycle_Reset_Date", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "Status", "displayName": "Status", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440407",
+      "name": "Aggregate Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1360, 280],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const items = $input.all().map(i => i.json);\n\nconst total = items.length;\nconst flipped = items.filter(i => i.was_exhausted === true);\nconst byService = {};\nfor (const i of items) {\n  const k = i.service || 'unknown';\n  byService[k] = (byService[k] || 0) + 1;\n}\n\nconst serviceLines = Object.entries(byService)\n  .map(([s, n]) => `• <code>${s}</code>: ${n} row${n > 1 ? 's' : ''}`)\n  .join('\\n');\n\nconst flippedLines = flipped\n  .map(f => `• <code>${f.service}</code> (${f.Login_Email})`)\n  .join('\\n');\n\nlet msg = `✅ <b>Credential Pool Daily Reset</b>\\n\\n<b>${total} row${total > 1 ? 's' : ''}</b> reset:\\n${serviceLines}`;\nif (flipped.length > 0) {\n  msg += `\\n\\n♻️ Flipped from exhausted → active:\\n${flippedLines}`;\n}\n\nreturn [{ json: { summary_text: msg, total_reset: total, flipped_count: flipped.length } }];"
+      }
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440408",
+      "name": "Telegram · Reset Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [1580, 280],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $env.TELEGRAM_OPERATOR_CHAT_ID }}\",\n  \"parse_mode\": \"HTML\",\n  \"text\": \"{{ $json.summary_text }}\"\n}",
+        "options": { "timeout": 15000 }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440409",
+      "name": "No Resets Today",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1140, 500],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Schedule · Daily 00:01 IST": { "main": [[{ "node": "Read Credentials Pool", "type": "main", "index": 0 }]] },
+    "Read Credentials Pool": { "main": [[{ "node": "Compute Resets Due", "type": "main", "index": 0 }]] },
+    "Compute Resets Due": { "main": [[{ "node": "Any Resets Due?", "type": "main", "index": 0 }]] },
+    "Any Resets Due?": {
+      "main": [
+        [{ "node": "Update Pool Rows", "type": "main", "index": 0 }],
+        [{ "node": "No Resets Today", "type": "main", "index": 0 }]
+      ]
+    },
+    "Update Pool Rows": { "main": [[{ "node": "Aggregate Summary", "type": "main", "index": 0 }]] },
+    "Aggregate Summary": { "main": [[{ "node": "Telegram · Reset Summary", "type": "main", "index": 0 }]] }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  }
+}

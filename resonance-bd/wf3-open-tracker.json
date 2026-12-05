@@ -1,0 +1,23 @@
+{
+  "name": "WF3 — Email Open Tracker (Resonance BD)",
+  "nodes": [
+    { "id": "e0000001-0000-4000-8000-000000000001", "name": "README", "type": "n8n-nodes-base.stickyNote", "typeVersion": 1, "position": [-200, -120], "parameters": { "content": "## WF3 — Email Open Tracker\n\nServes the 1x1 tracking pixel embedded by WF3a (`/webhook/email-open?tid=<Person_ID>`).\nOn each hit: increment Opens + stamp Last_Open_At on the matching Email_Sequence row, then return a 200 (transparent gif).\n\nWF3a's warm-signal follow-up branch reads Opens (>=2 → warmer angle).\n\n**Before activating:** replace LOGS workbook ID; attach Google Sheets credential; activate (so the webhook URL is live). Pixel URL must match WF3a's WF0_BASE_URL.\n\n*Note:* open-tracking is best-effort (many clients block images). Treat Opens as a soft signal.", "width": 620, "height": 260, "color": 7 } },
+    { "id": "e0000001-0000-4000-8000-000000000002", "name": "Webhook · Email Open", "type": "n8n-nodes-base.webhook", "typeVersion": 2.1, "position": [-200, 280], "parameters": { "httpMethod": "GET", "path": "email-open", "responseMode": "responseNode", "options": {} }, "onError": "continueRegularOutput" },
+    { "id": "e0000001-0000-4000-8000-000000000003", "name": "Read Email_Sequence", "type": "n8n-nodes-base.googleSheets", "typeVersion": 4.7, "position": [40, 280], "parameters": { "documentId": { "__rl": true, "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>", "mode": "id" }, "sheetName": { "__rl": true, "value": "Email_Sequence", "mode": "name" }, "options": {} }, "onError": "continueRegularOutput" },
+    { "id": "e0000001-0000-4000-8000-000000000004", "name": "Increment Opens", "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [280, 280], "parameters": { "mode": "runOnceForAllItems", "language": "javaScript", "jsCode": "const wh=$('Webhook · Email Open').first().json||{};\nconst tid=(wh.query&&wh.query.tid)||'';\nconst rows=$('Read Email_Sequence').all().map(i=>i.json);\nconst norm=s=>String(s==null?'':s).trim().toLowerCase();\nconst row=rows.find(r=>norm(r.Person_ID)===norm(tid));\nconst opens=(Number(row&&row.Opens||0))+1;\nreturn [{json:{Person_ID:String(tid),Opens:opens,Last_Open_At:new Date().toISOString(),found:!!row}}];" } },
+    { "id": "e0000001-0000-4000-8000-000000000005", "name": "Update Opens", "type": "n8n-nodes-base.googleSheets", "typeVersion": 4.7, "position": [520, 280], "parameters": { "operation": "update", "documentId": { "__rl": true, "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>", "mode": "id" }, "sheetName": { "__rl": true, "value": "Email_Sequence", "mode": "name" }, "columns": { "mappingMode": "defineBelow", "value": { "Person_ID": "={{ $json.Person_ID }}", "Opens": "={{ $json.Opens }}", "Last_Open_At": "={{ $json.Last_Open_At }}" }, "matchingColumns": ["Person_ID"], "schema": [] }, "options": {} }, "onError": "continueRegularOutput" },
+    { "id": "e0000001-0000-4000-8000-000000000006", "name": "Respond Pixel", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.5, "position": [760, 280], "parameters": { "respondWith": "text", "responseBody": "", "options": { "responseCode": 200, "responseHeaders": { "entries": [ { "name": "Content-Type", "value": "image/gif" }, { "name": "Cache-Control", "value": "no-store" } ] } } } }
+  ],
+  "connections": {
+    "Webhook · Email Open": { "main": [[{ "node": "Read Email_Sequence", "type": "main", "index": 0 }]] },
+    "Read Email_Sequence": { "main": [[{ "node": "Increment Opens", "type": "main", "index": 0 }]] },
+    "Increment Opens": { "main": [[{ "node": "Update Opens", "type": "main", "index": 0 }]] },
+    "Update Opens": { "main": [[{ "node": "Respond Pixel", "type": "main", "index": 0 }]] }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  }
+}

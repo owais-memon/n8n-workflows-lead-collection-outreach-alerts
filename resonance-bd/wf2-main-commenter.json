@@ -1,0 +1,1101 @@
+{
+  "name": "WF2 — LinkedIn Commenter (browserless + AI Agent/Gemini)",
+  "nodes": [
+    {
+      "id": "22222222-2222-4222-8222-222222222001",
+      "name": "note_01",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        80,
+        40
+      ],
+      "parameters": {
+        "content": "## WF2 — LinkedIn Commenter (FREE: browserless + AI Agent/Gemini)\\n\\n**Flow:** Hourly schedule (11–20 IST, Mon–Sat, holiday-aware) → eligible leads → for each: scrape recent posts via browserless (li_at cookie) → AI Agent (Gemini) gates ROLE (decision-makers at agencies/production houses) + POST TYPE (skips job/hiring, off-topic opinions, engagement-bait, reposts) → posts comment → FOLLOWS on the first-ever comment → logs.\\n\\n**3-sheet logging (same CRM workbook):**\\n- Main = Master_Leads (people). On error the row is painted LIGHT RED + status set.\\n- Errors = Leads_Errors (no LinkedIn account / unreachable / action failed) — full row copied here.\\n- Success = Leads_Success — written by the REPLY MONITOR when a person replies (row painted LIGHT GREEN there).\\n\\n**Mechanism:** self-hosted browserless/chromium (free). The official LinkedIn API node is included but DISABLED — it cannot comment on others' posts or follow (partner-gated).\\n\\n**CONFIG before activating — see the orange CONFIG note.**",
+        "width": 760,
+        "height": 360,
+        "color": 7
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222099",
+      "name": "note_99",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        860,
+        40
+      ],
+      "parameters": {
+        "content": "## ⚙️ CONFIG CHECKLIST (do these before activating)\\n\\n1. Run free browserless:  `docker run -d -p 3000:3000 --name browserless ghcr.io/browserless/chromium`\\n2. Env vars: `BROWSERLESS_URL=http://browserless:3000` (or your host), `BROWSERLESS_TOKEN` (blank if none), `LINKEDIN_LI_AT=<your li_at cookie>` (DevTools → Application → Cookies → www.linkedin.com → li_at).\\n3. Replace `<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>` and `<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>`.\\n4. Create tabs in the CRM workbook: `Leads_Errors`, `Leads_Success` (headers = Master_Leads headers + Error_Reason/Run_Status/Logged_At).\\n5. Env var `MASTER_LEADS_GID` = the numeric gid of the Master_Leads tab (URL `#gid=...`).\\n6. Attach the Google Sheets OAuth2 credential to every Sheets node AND to the two 'Color Row' HTTP nodes (predefined cred type).\\n7. Attach a Google Gemini (PaLM) API credential to the Gemini Chat Model node — free key from aistudio.google.com.\\n8. ⚠️ The browserless DOM selectors (scrape/comment/follow) are best-effort and need ONE live verification pass — LinkedIn changes its DOM.\\n9. Account safety: keep the daily cap + time-gating; automating a real account via li_at risks restriction.",
+        "width": 720,
+        "height": 360,
+        "color": 4
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222002",
+      "name": "Schedule · Hourly",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        140,
+        460
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 * * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222003",
+      "name": "Read System_Status",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        360,
+        460
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "System_Status",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222004",
+      "name": "Read Indian_Holidays",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        580,
+        460
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Indian_Holidays",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222005",
+      "name": "Master Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        460
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const statusRows = $('Read System_Status').all().map(i => i.json);\nconst kill = statusRows.find(r => String(r.Status || '').toUpperCase() === 'STOP');\nif (kill) return [{ json: { should_proceed: false, reason: 'system_status_STOP' } }];\nconst now = new Date();\nconst istNow = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);\nconst istHour = istNow.getUTCHours();\nconst istDay = istNow.getUTCDay();\nif (istDay === 0) return [{ json: { should_proceed: false, reason: 'Sunday' } }];\nif (istHour < 11 || istHour >= 20) return [{ json: { should_proceed: false, reason: 'Outside 11-20 IST (now=' + istHour + ')' } }];\nconst holidays = $('Read Indian_Holidays').all().map(i => i.json);\nfor (const h of holidays) {\n  if (String(h.Pause_Workflows || '').toUpperCase() !== 'TRUE') continue;\n  const hd = new Date(h.Date); const rd = new Date(h.Resume_Date);\n  if (isNaN(hd) || isNaN(rd)) continue;\n  const pauseStart = new Date(hd); pauseStart.setDate(pauseStart.getDate() - 2);\n  if (now >= pauseStart && now <= rd) return [{ json: { should_proceed: false, reason: 'holiday_pause: ' + h.Holiday_Name } }];\n}\nreturn [{ json: { should_proceed: true } }];"
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222006",
+      "name": "Proceed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1020,
+        460
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c-gate",
+              "leftValue": "={{ $json.should_proceed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222007",
+      "name": "Skipped This Hour",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1240,
+        600
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222008",
+      "name": "Read Commented_Posts (log)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1240,
+        360
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Commented_Posts",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222009",
+      "name": "Read Master_Leads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1460,
+        360
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Master_Leads",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222010",
+      "name": "Select Eligible Leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        360
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Select eligible leads (Signal_Score>50, not cooled-down, has URL), attach main-sheet row index for coloring.\nconst allLeads = $('Read Master_Leads').all().map((i, idx) => ({ json: i.json, _row: idx + 2 }));\nconst commented = $('Read Commented_Posts (log)').all().map(i => i.json);\nconst todayISO = new Date().toISOString().slice(0, 10);\nconst todayCount = commented.filter(r => String(r.Comment_Timestamp || '').startsWith(todayISO)).length;\nconst capAdvisory = todayCount >= 50;\nconst skipStatuses = new Set(['cooldown_company','cooldown_quiet_time','loose_lead','skipped_negative_signal','drafted_awaiting_operator']);\nconst now = Date.now();\nconst sixtyDaysAgo = now - 60*24*3600*1000;\n\nconst eligible = [];\nfor (const row of allLeads) {\n  const l = row.json;\n  const score = parseFloat(l.Signal_Score) || 0;\n  if (score <= 50) continue;\n  if (skipStatuses.has(String(l.Touch_Status || ''))) continue;\n  if (l.Cooldown_Until) { const cd = new Date(l.Cooldown_Until); if (!isNaN(cd) && cd.getTime() > now) continue; }\n  if (l.Last_Post_Date) { const lp = new Date(l.Last_Post_Date); if (!isNaN(lp) && lp.getTime() < sixtyDaysAgo) continue; }\n  if (!l.LinkedIn_URL) continue;\n  eligible.push({ ...l, _main_row: row._row });\n}\nfor (let i = eligible.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = eligible[i]; eligible[i] = eligible[j]; eligible[j] = t; }\n\nconst out = [];\nconst limit = Math.min(eligible.length, 30);\nfor (let i = 0; i < limit; i++) out.push({ json: { ...eligible[i], today_comment_count: todayCount, cap_advisory: capAdvisory } });\nif (out.length === 0) out.push({ json: { no_eligible_leads: true } });\nreturn out;"
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222011",
+      "name": "Per-Lead Loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1900,
+        360
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222030",
+      "name": "Scrape Posts (browserless)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1900,
+        600
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Scrape recent posts for this lead via self-hosted browserless. Fails soft -> lead_error.\nconst lead = $input.first().json;\nconst base = ($env.BROWSERLESS_URL || '').replace(/\\/+$/, '');\nconst token = $env.BROWSERLESS_TOKEN || '';\nconst liAt = $env.LINKEDIN_LI_AT || '';\nconst profileUrl = lead.LinkedIn_URL || '';\nconst FN = \"export default async function ({ page, context }) {\\n  const { profileUrl, liAt } = context;\\n  try {\\n    await page.setCookie({ name: 'li_at', value: liAt, domain: '.linkedin.com', path: '/', secure: true, httpOnly: true });\\n    const activityUrl = profileUrl.replace(/\\\\/+$/, '') + '/recent-activity/all/';\\n    const resp = await page.goto(activityUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });\\n    const status = resp ? resp.status() : 0;\\n    if (status >= 400) return { data: { ok: false, reason: 'profile_unreachable_http_' + status }, type: 'application/json' };\\n    const bodyText = await page.evaluate(() => document.body ? document.body.innerText : '');\\n    if (/This profile is not available|Page not found|isn.t available|profile-unavailable/i.test(bodyText)) {\\n      return { data: { ok: false, reason: 'no_linkedin_account' }, type: 'application/json' };\\n    }\\n    if (/Sign in|Join now|sign in to LinkedIn/i.test(bodyText) && bodyText.length < 4000) {\\n      return { data: { ok: false, reason: 'cookie_invalid_or_logged_out' }, type: 'application/json' };\\n    }\\n    for (let i = 0; i < 4; i++) {\\n      await page.evaluate(() => window.scrollBy(0, document.body.scrollHeight));\\n      await new Promise(r => setTimeout(r, 2000));\\n    }\\n    const posts = await page.evaluate(() => {\\n      const out = [];\\n      const nodes = document.querySelectorAll('div.feed-shared-update-v2, div.fie-impression-container, .profile-creator-shared-feed-update__container');\\n      nodes.forEach(n => {\\n        const textEl = n.querySelector('.update-components-text, .feed-shared-update-v2__description, .update-components-update-v2__commentary');\\n        const text = textEl ? textEl.innerText.trim() : '';\\n        const urn = n.getAttribute('data-urn') || (n.querySelector('[data-urn]') ? n.querySelector('[data-urn]').getAttribute('data-urn') : '');\\n        const linkEl = n.querySelector('a[href*=\\\"/feed/update/\\\"]');\\n        let url = linkEl ? linkEl.href : (urn ? 'https://www.linkedin.com/feed/update/' + urn + '/' : '');\\n        const hasVideo = !!n.querySelector('video, .update-components-linkedin-video');\\n        const hasImg = !!n.querySelector('.update-components-image img');\\n        const isRepost = !!n.querySelector('.update-components-mini-update-v2, .feed-shared-mini-update-v2, .update-components-header__text-view');\\n        let timeText = '';\\n        const tEl = n.querySelector('.update-components-actor__sub-description, time, .update-components-actor__sub-description-link');\\n        if (tEl) timeText = tEl.innerText.trim();\\n        if (text || url) out.push({ text: text.slice(0, 1200), url, urn, hasVideo, hasImg, isRepost, timeText });\\n      });\\n      return out.slice(0, 8);\\n    });\\n    return { data: { ok: true, posts }, type: 'application/json' };\\n  } catch (e) {\\n    return { data: { ok: false, reason: 'scrape_exception: ' + (e && e.message ? e.message : e) }, type: 'application/json' };\\n  }\\n}\";\n\nif (!base || !liAt) {\n  return [{ json: { ...lead, scrape_ok: false, lead_error: true, error_reason: 'missing_env_BROWSERLESS_URL_or_LINKEDIN_LI_AT' } }];\n}\nif (!profileUrl) {\n  return [{ json: { ...lead, scrape_ok: false, lead_error: true, error_reason: 'no_linkedin_account' } }];\n}\nlet result;\ntry {\n  const url = base + '/function' + (token ? ('?token=' + encodeURIComponent(token)) : '');\n  result = await this.helpers.httpRequest({\n    method: 'POST', url, json: true, timeout: 120000,\n    headers: { 'Content-Type': 'application/json' },\n    body: { code: FN, context: { profileUrl, liAt } },\n  });\n} catch (e) {\n  return [{ json: { ...lead, scrape_ok: false, lead_error: true, error_reason: 'browserless_error: ' + (e && e.message ? e.message : e) } }];\n}\nif (!result || result.ok !== true) {\n  return [{ json: { ...lead, scrape_ok: false, lead_error: true, error_reason: (result && result.reason) || 'unknown_scrape_failure' } }];\n}\nreturn [{ json: { ...lead, scrape_ok: true, lead_error: false, posts: Array.isArray(result.posts) ? result.posts : [] } }];"
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222019",
+      "name": "Pick Qualifying Post + Detect",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2120,
+        600
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Choose a qualifying post (age 3-12h, not a bare repost), dedup vs log. Sets skip_lead/lead_error/proceed.\nconst data = $input.first().json;\nif (data.lead_error) return [{ json: data }]; // already an error -> pass through to Route\n\nconst parseHours = (t) => {\n  if (!t) return null;\n  const s = String(t).toLowerCase();\n  const m = s.match(/(\\d+)\\s*(m|h|d|w|mo|yr|min|hour|day|week)/);\n  if (!m) return null;\n  const n = parseInt(m[1], 10); const u = m[2];\n  if (u.startsWith('m') && u !== 'mo') return n / 60;\n  if (u.startsWith('h')) return n;\n  if (u.startsWith('d')) return n * 24;\n  if (u.startsWith('w')) return n * 24 * 7;\n  return 99999;\n};\nconst canonical = (u) => { try { const x = new URL(String(u||'')); x.search=''; x.hash=''; let s=x.toString(); return s.endsWith('/')?s.slice(0,-1):s; } catch(e){ return String(u||'').split('?')[0]; } };\n\nconst posts = Array.isArray(data.posts) ? data.posts : [];\nconst inWindow = posts.filter(p => { const h = parseHours(p.timeText); return h !== null && h >= 3 && h <= 12; });\nif (inWindow.length === 0) {\n  return [{ json: { ...data, skip_lead: true, reason: 'no_post_in_3to12h_window' } }];\n}\nconst commented = $('Read Commented_Posts (log)').all().map(i => i.json);\nconst fresh = inWindow.filter(p => !commented.some(r => canonical(r.Post_URL) === canonical(p.url)));\nif (fresh.length === 0) {\n  return [{ json: { ...data, skip_lead: true, reason: 'all_recent_posts_already_commented' } }];\n}\nconst best = fresh[0];\nlet postType = 'text';\nif (best.hasVideo) postType = 'video'; else if (best.hasImg) postType = 'image';\nreturn [{ json: {\n  ...data, skip_lead: false, lead_error: false,\n  post_url: canonical(best.url), post_text: best.text || '', post_type: postType,\n  is_repost: !!best.isRepost, post_urn: best.urn || ''\n} }];"
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222031",
+      "name": "Route Outcome",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        2340,
+        600
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "r-err",
+                    "leftValue": "={{ $json.lead_error }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "error"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "r-skip",
+                    "leftValue": "={{ $json.skip_lead }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "skip"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222035",
+      "name": "AI Agent · Gate + Comment",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        2560,
+        480
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a BD person at Resonance Digital, a Mumbai VFX / CG / AI studio, deciding whether to comment on a LinkedIn post.\\n\\nAUTHOR: {{ $json.Person_Name }} — {{ $json.Designation }} at {{ $json.Company_Name }}\\nPOST TYPE: {{ $json.post_type }} | IS_REPOST: {{ $json.is_repost }}\\nPOST TEXT: {{ JSON.stringify($json.post_text) }}\\n\\nReturn JSON with exactly these fields:\\n1. role_qualifies (boolean): true ONLY if the author holds a decision-relevant creative/production role (Producer, Executive Producer, Creative Director, ECD, Head of Production/Content, Account Director, Brand/Marketing lead, Founder/Partner) AT a creative advertising agency OR a film/video/animation/VFX production house. Students, recruiters, generic IT/sales roles, or people at unrelated industries => false.\\n2. role_reason (string): one short line.\\n3. post_appropriate (boolean): false if the post is a job opening / hiring announcement, a personal job-change announcement, generic motivational or engagement-bait content, or an opinion unrelated to their creative/production work. true ONLY for substantive work-related content (a project, craft insight, behind-the-scenes, genuine industry point of view).\\n4. classification (string): one of SUBSTANTIVE | ENGAGEMENT_BAIT | JOB_OR_HIRING | OFF_TOPIC | NEGATIVE_SIGNAL.\\n5. comment (string): provide a comment ONLY if role_qualifies AND post_appropriate AND classification == SUBSTANTIVE; otherwise empty string. Rules: 12-25 words; reference ONE specific thing from the post; add a small thought or specific question, not just agreement; natural Indian English (words like solid, lovely, really, honestly, ya are fine); do NOT mention Resonance, VFX, CG, or services; do NOT use em-dashes (use commas/periods); do NOT start with 'Such a', 'This is', 'Love how', or 'Great'; BANNED words: stunning, amazing, loved, incredible, phenomenal, great work, great share, thanks for sharing, well said, fantastic, brilliant work, masterpiece.\\n6. specific_detail (string): short phrase naming what the comment references (for logging).",
+        "hasOutputParser": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222036",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        2520,
+        760
+      ],
+      "parameters": {
+        "modelName": "models/gemini-2.5-flash",
+        "options": {
+          "temperature": 0.85,
+          "maxOutputTokens": 500
+        }
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222037",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        2720,
+        760
+      ],
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"role_qualifies\": {\n      \"type\": \"boolean\"\n    },\n    \"role_reason\": {\n      \"type\": \"string\"\n    },\n    \"post_appropriate\": {\n      \"type\": \"boolean\"\n    },\n    \"classification\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"SUBSTANTIVE\",\n        \"ENGAGEMENT_BAIT\",\n        \"JOB_OR_HIRING\",\n        \"OFF_TOPIC\",\n        \"NEGATIVE_SIGNAL\"\n      ]\n    },\n    \"comment\": {\n      \"type\": \"string\"\n    },\n    \"specific_detail\": {\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"role_qualifies\",\n    \"role_reason\",\n    \"post_appropriate\",\n    \"classification\",\n    \"comment\",\n    \"specific_detail\"\n  ]\n}"
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222024",
+      "name": "Parse + Quality Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2780,
+        480
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Read AI Agent gate + comment, enforce quality, decide send/skip.\nconst data = $('Pick Qualifying Post + Detect').first().json;\nconst out = ($('AI Agent · Gate + Comment').first().json || {}).output || {};\n\nif (out.role_qualifies !== true) {\n  return [{ json: { ...data, post_action: 'skip', skip_status: 'skipped_role_not_qualified', role_reason: out.role_reason || '' } }];\n}\nif (out.post_appropriate !== true || out.classification !== 'SUBSTANTIVE') {\n  return [{ json: { ...data, post_action: 'skip', skip_status: 'skipped_post_type_' + (out.classification || 'unknown') } }];\n}\nconst comment = String(out.comment || '').trim();\nconst lower = comment.toLowerCase();\nconst banned = ['stunning','amazing','loved','incredible','phenomenal','great work','great share','thanks for sharing','well said','fantastic','brilliant work','masterpiece'];\nconst bannedStart = ['such a','this is','love how','great '];\nconst hasBanned = banned.some(w => lower.includes(w));\nconst hasBannedStart = bannedStart.some(s => lower.startsWith(s));\nconst hasEmDash = comment.includes('\\u2014') || comment.includes('--');\nconst wc = comment.split(/\\s+/).filter(Boolean).length;\nif (!comment || hasBanned || hasBannedStart || hasEmDash || wc > 25 || wc < 8) {\n  return [{ json: { ...data, post_action: 'skip', skip_status: 'skipped_low_quality', failed: { hasBanned, hasBannedStart, hasEmDash, wc } } }];\n}\nconst trackingId = 'trk_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);\nreturn [{ json: { ...data, post_action: 'send', comment_final: comment, specific_detail: out.specific_detail || '', tracking_id: trackingId } }];"
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222025",
+      "name": "Quality Passed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3000,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c-q",
+              "leftValue": "={{ $json.post_action }}",
+              "rightValue": "send",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222038",
+      "name": "Post Comment (browserless)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3220,
+        400
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Post the comment on LinkedIn via browserless. Fails soft -> action_error for the error path.\nconst data = $input.first().json;\nconst base = ($env.BROWSERLESS_URL || '').replace(/\\/+$/, '');\nconst token = $env.BROWSERLESS_TOKEN || '';\nconst liAt = $env.LINKEDIN_LI_AT || '';\nconst FN = \"export default async function ({ page, context }) {\\n  const { postUrl, liAt, commentText } = context;\\n  try {\\n    await page.setCookie({ name: 'li_at', value: liAt, domain: '.linkedin.com', path: '/', secure: true, httpOnly: true });\\n    const resp = await page.goto(postUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });\\n    if (resp && resp.status() >= 400) return { data: { ok: false, reason: 'post_unreachable_http_' + resp.status() }, type: 'application/json' };\\n    await new Promise(r => setTimeout(r, 3000));\\n    // Reveal comment box (TODO: verify selector)\\n    const commentBtn = await page.$('button[aria-label*=\\\"Comment\\\"], button.comment-button, button[aria-label=\\\"Comment\\\"]');\\n    if (commentBtn) { await commentBtn.click(); await new Promise(r => setTimeout(r, 1500)); }\\n    const editor = await page.$('div.ql-editor[contenteditable=\\\"true\\\"], div.comments-comment-box__form .ql-editor');\\n    if (!editor) return { data: { ok: false, reason: 'comment_box_not_found' }, type: 'application/json' };\\n    await editor.click();\\n    await page.keyboard.type(commentText, { delay: 35 });\\n    await new Promise(r => setTimeout(r, 1200));\\n    // Submit (TODO: verify selector)\\n    const submit = await page.$('button.comments-comment-box__submit-button, button[class*=\\\"comments-comment-box__submit\\\"]');\\n    if (!submit) return { data: { ok: false, reason: 'submit_button_not_found' }, type: 'application/json' };\\n    await submit.click();\\n    await new Promise(r => setTimeout(r, 3000));\\n    return { data: { ok: true }, type: 'application/json' };\\n  } catch (e) {\\n    return { data: { ok: false, reason: 'comment_exception: ' + (e && e.message ? e.message : e) }, type: 'application/json' };\\n  }\\n}\";\nlet result;\ntry {\n  const url = base + '/function' + (token ? ('?token=' + encodeURIComponent(token)) : '');\n  result = await this.helpers.httpRequest({\n    method: 'POST', url, json: true, timeout: 120000,\n    headers: { 'Content-Type': 'application/json' },\n    body: { code: FN, context: { postUrl: data.post_url, liAt, commentText: data.comment_final } },\n  });\n} catch (e) {\n  return [{ json: { ...data, comment_ok: false, lead_error: true, error_reason: 'comment_browserless_error: ' + (e && e.message ? e.message : e) } }];\n}\nif (!result || result.ok !== true) {\n  return [{ json: { ...data, comment_ok: false, lead_error: true, error_reason: 'comment_failed: ' + ((result && result.reason) || 'unknown') } }];\n}\nreturn [{ json: { ...data, comment_ok: true, lead_error: false, comment_posted_at: new Date().toISOString() } }];"
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222039",
+      "name": "Comment Posted?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3440,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c-cmt",
+              "leftValue": "={{ $json.comment_ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222040",
+      "name": "First Comment?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3660,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// First-ever comment to this person? If yes -> follow after commenting.\nconst data = $input.first().json;\nconst log = $('Read Commented_Posts (log)').all().map(i => i.json);\nconst url = String(data.LinkedIn_URL || '');\nconst priorSent = log.some(r => String(r.Person_LinkedIn_URL || '') === url && /comment_sent/i.test(String(r.Status || '')));\nreturn [{ json: { ...data, is_first_comment: !priorSent } }];"
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222041",
+      "name": "Is First Comment?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3880,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c-first",
+              "leftValue": "={{ $json.is_first_comment }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222042",
+      "name": "Follow Person (browserless)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4100,
+        200
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Follow the person via browserless (only runs on first comment). Fails soft (non-fatal).\nconst data = $input.first().json;\nconst base = ($env.BROWSERLESS_URL || '').replace(/\\/+$/, '');\nconst token = $env.BROWSERLESS_TOKEN || '';\nconst liAt = $env.LINKEDIN_LI_AT || '';\nconst FN = \"export default async function ({ page, context }) {\\n  const { profileUrl, liAt } = context;\\n  try {\\n    await page.setCookie({ name: 'li_at', value: liAt, domain: '.linkedin.com', path: '/', secure: true, httpOnly: true });\\n    const resp = await page.goto(profileUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });\\n    if (resp && resp.status() >= 400) return { data: { ok: false, reason: 'profile_unreachable_http_' + resp.status() }, type: 'application/json' };\\n    await new Promise(r => setTimeout(r, 2500));\\n    // Direct Follow button in the top card (TODO: verify selector)\\n    let clicked = await page.evaluate(() => {\\n      const btns = Array.from(document.querySelectorAll('main button'));\\n      const f = btns.find(b => /^\\\\s*Follow\\\\s*$/i.test(b.innerText) && b.offsetParent !== null);\\n      if (f) { f.click(); return true; }\\n      return false;\\n    });\\n    if (!clicked) {\\n      // Fall back to the \\\"More\\\" menu, then Follow inside it\\n      const more = await page.$('button[aria-label*=\\\"More actions\\\"], main button[aria-label=\\\"More actions\\\"]');\\n      if (more) {\\n        await more.click();\\n        await new Promise(r => setTimeout(r, 1200));\\n        clicked = await page.evaluate(() => {\\n          const items = Array.from(document.querySelectorAll('div[role=\\\"menu\\\"] *, .artdeco-dropdown__content *'));\\n          const f = items.find(el => /^\\\\s*Follow\\\\s*$/i.test(el.innerText) && el.offsetParent !== null);\\n          if (f) { f.click(); return true; }\\n          return false;\\n        });\\n      }\\n    }\\n    if (!clicked) return { data: { ok: false, reason: 'follow_button_not_found_or_already_following' }, type: 'application/json' };\\n    await new Promise(r => setTimeout(r, 2000));\\n    return { data: { ok: true }, type: 'application/json' };\\n  } catch (e) {\\n    return { data: { ok: false, reason: 'follow_exception: ' + (e && e.message ? e.message : e) }, type: 'application/json' };\\n  }\\n}\";\nlet followed = false; let reason = '';\ntry {\n  const url = base + '/function' + (token ? ('?token=' + encodeURIComponent(token)) : '');\n  const result = await this.helpers.httpRequest({\n    method: 'POST', url, json: true, timeout: 90000,\n    headers: { 'Content-Type': 'application/json' },\n    body: { code: FN, context: { profileUrl: data.LinkedIn_URL, liAt } },\n  });\n  followed = !!(result && result.ok === true);\n  reason = result && result.reason ? result.reason : '';\n} catch (e) { reason = 'follow_error: ' + (e && e.message ? e.message : e); }\nreturn [{ json: { ...data, followed, follow_reason: reason } }];"
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222027",
+      "name": "Log Comment Sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        4320,
+        300
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Commented_Posts",
+          "mode": "name"
+        },
+        "options": {},
+        "operation": "append",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Person_Name": "={{ $json.Person_Name }}",
+            "Company": "={{ $json.Company_Name }}",
+            "Person_LinkedIn_URL": "={{ $json.LinkedIn_URL }}",
+            "Post_URL": "={{ $json.post_url }}",
+            "Post_Type": "={{ $json.post_type }}",
+            "Post_Summary": "={{ String($json.post_text || '').slice(0,200) }}",
+            "Comment_Posted": "={{ $json.comment_final }}",
+            "Comment_Timestamp": "={{ $json.comment_posted_at || new Date().toISOString() }}",
+            "Status": "={{ $json.is_first_comment ? (\"comment_sent_and_followed_\" + ($json.followed ? \"ok\" : \"followfail\")) : \"comment_sent\" }}",
+            "Source_Workflow": "WF2",
+            "Tracking_ID": "={{ $json.tracking_id }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222028",
+      "name": "Log Skipped",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2560,
+        820
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Commented_Posts",
+          "mode": "name"
+        },
+        "options": {},
+        "operation": "append",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Person_Name": "={{ $json.Person_Name }}",
+            "Company": "={{ $json.Company_Name }}",
+            "Person_LinkedIn_URL": "={{ $json.LinkedIn_URL }}",
+            "Post_URL": "={{ $json.post_url || '' }}",
+            "Post_Type": "={{ $json.post_type || '' }}",
+            "Post_Summary": "={{ String($json.post_text || '').slice(0,200) }}",
+            "Comment_Posted": "",
+            "Comment_Timestamp": "={{ new Date().toISOString() }}",
+            "Status": "={{ $json.skip_status || $json.reason || 'no_post' }}",
+            "Source_Workflow": "WF2",
+            "Tracking_ID": ""
+          },
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222032",
+      "name": "Append Error Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2560,
+        1020
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads_Errors",
+          "mode": "name"
+        },
+        "options": {},
+        "operation": "append",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Person_Name": "={{ $json.Person_Name }}",
+            "Company_Name": "={{ $json.Company_Name }}",
+            "Designation": "={{ $json.Designation }}",
+            "LinkedIn_URL": "={{ $json.LinkedIn_URL }}",
+            "Error_Reason": "={{ $json.error_reason }}",
+            "Logged_At": "={{ new Date().toISOString() }}",
+            "Source_Workflow": "WF2"
+          },
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222033",
+      "name": "Color Main Row Red",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2780,
+        1020
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>:batchUpdate",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\\n  \"requests\": [{\\n    \"repeatCell\": {\\n      \"range\": { \"sheetId\": {{ $env.MASTER_LEADS_GID }}, \"startRowIndex\": {{ ($json._main_row || 2) - 1 }}, \"endRowIndex\": {{ $json._main_row || 2 }}, \"startColumnIndex\": 0, \"endColumnIndex\": 26 },\\n      \"cell\": { \"userEnteredFormat\": { \"backgroundColor\": { \"red\": 0.96, \"green\": 0.80, \"blue\": 0.80 } } },\\n      \"fields\": \"userEnteredFormat.backgroundColor\"\\n    }\\n  }]\\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222034",
+      "name": "Set Main Status (error)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3000,
+        1020
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Master_Leads",
+          "mode": "name"
+        },
+        "options": {},
+        "operation": "update",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "LinkedIn_URL": "={{ $json.LinkedIn_URL }}",
+            "Run_Status": "={{ 'error: ' + ($json.error_reason || 'unknown') }}",
+            "Run_Status_At": "={{ new Date().toISOString() }}"
+          },
+          "matchingColumns": [
+            "LinkedIn_URL"
+          ],
+          "schema": []
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222050",
+      "name": "Run Complete",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2120,
+        360
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Schedule · Hourly": {
+      "main": [
+        [
+          {
+            "node": "Read System_Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read System_Status": {
+      "main": [
+        [
+          {
+            "node": "Read Indian_Holidays",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Indian_Holidays": {
+      "main": [
+        [
+          {
+            "node": "Master Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Master Gate": {
+      "main": [
+        [
+          {
+            "node": "Proceed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Proceed?": {
+      "main": [
+        [
+          {
+            "node": "Read Commented_Posts (log)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skipped This Hour",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Commented_Posts (log)": {
+      "main": [
+        [
+          {
+            "node": "Read Master_Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Master_Leads": {
+      "main": [
+        [
+          {
+            "node": "Select Eligible Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Eligible Leads": {
+      "main": [
+        [
+          {
+            "node": "Per-Lead Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Per-Lead Loop": {
+      "main": [
+        [
+          {
+            "node": "Run Complete",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Scrape Posts (browserless)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrape Posts (browserless)": {
+      "main": [
+        [
+          {
+            "node": "Pick Qualifying Post + Detect",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Qualifying Post + Detect": {
+      "main": [
+        [
+          {
+            "node": "Route Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Outcome": {
+      "main": [
+        [
+          {
+            "node": "Append Error Row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Skipped",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Agent · Gate + Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Skipped": {
+      "main": [
+        [
+          {
+            "node": "Per-Lead Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Error Row": {
+      "main": [
+        [
+          {
+            "node": "Color Main Row Red",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Color Main Row Red": {
+      "main": [
+        [
+          {
+            "node": "Set Main Status (error)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Main Status (error)": {
+      "main": [
+        [
+          {
+            "node": "Per-Lead Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent · Gate + Comment",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Agent · Gate + Comment",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent · Gate + Comment": {
+      "main": [
+        [
+          {
+            "node": "Parse + Quality Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse + Quality Check": {
+      "main": [
+        [
+          {
+            "node": "Quality Passed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quality Passed?": {
+      "main": [
+        [
+          {
+            "node": "Post Comment (browserless)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post Comment (browserless)": {
+      "main": [
+        [
+          {
+            "node": "Comment Posted?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Comment Posted?": {
+      "main": [
+        [
+          {
+            "node": "First Comment?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Append Error Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "First Comment?": {
+      "main": [
+        [
+          {
+            "node": "Is First Comment?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is First Comment?": {
+      "main": [
+        [
+          {
+            "node": "Follow Person (browserless)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Comment Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Follow Person (browserless)": {
+      "main": [
+        [
+          {
+            "node": "Log Comment Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Comment Sent": {
+      "main": [
+        [
+          {
+            "node": "Per-Lead Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "executionTimeout": 1800
+  }
+}

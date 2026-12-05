@@ -1,0 +1,280 @@
+{
+  "name": "WF-Agent — BDE Control Agent (Resonance BD)",
+  "nodes": [
+    {
+      "id": "a9000001-0000-4000-8000-000000000001",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -160,
+        -200
+      ],
+      "parameters": {
+        "content": "## BDE Control Agent\n\nNatural-language control of the Resonance BD outreach stack. Chat (n8n web chat) → Claude reasons → calls the right WF3 workflow as a tool (each via its Execute Workflow Trigger, force_run by default).\n\n**Tools:** WF3a Sender, WF3b Reply Monitor, WF3c Digest, WF3e Lapsed Revival.\n\n**Before use:** attach an **Anthropic** credential to the Claude node. (WF1/WF2 can be added as tools later once they get Execute Workflow Triggers.)\n\nExamples: \"send today's outreach batch\", \"check for replies now\", \"give me this week's numbers\", \"revive cold leads\".",
+        "width": 640,
+        "height": 300,
+        "color": 4
+      }
+    },
+    {
+      "id": "a9000001-0000-4000-8000-000000000002",
+      "name": "Chat",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        120,
+        200
+      ],
+      "parameters": {
+        "options": {}
+      },
+      "webhookId": "18ba1dd3-0058-43b1-bb72-c619fca905e6"
+    },
+    {
+      "id": "a9000001-0000-4000-8000-000000000003",
+      "name": "BDE Control Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        420,
+        200
+      ],
+      "parameters": {
+        "promptType": "auto",
+        "options": {
+          "systemMessage": "You are the BDE Control Agent for Resonance Digital (Mumbai VFX/CG/AI studio). You operate the cold-email outreach system by calling tools. Each tool runs an n8n workflow and returns a JSON status.\n\nTools:\n- WF3a_Outreach_Sender: send today's batch (new email1 + due follow-ups). Use for 'send outreach', 'send today's emails', 'run the sender'.\n- WF3b_Reply_Monitor: scan inboxes for replies/bounces and route them. Use for 'check replies', 'any responses?'.\n- WF3c_Weekly_Digest: produce the weekly performance report. Use for 'weekly numbers', 'report'.\n- WF3e_Lapsed_Revival: re-cycle leads lapsed >=90 days. Use for 'revive cold leads'.\n\nRules: call exactly one tool per clearly-matching request; if ambiguous, ask a brief clarifying question first. After a tool returns, summarise its JSON result for the operator in one or two lines. Never invent results. The system respects a global STOP switch and only sends Tue-Fri mornings unless force-run."
+        }
+      }
+    },
+    {
+      "id": "a9000001-0000-4000-8000-000000000004",
+      "name": "Claude (Anthropic)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.5,
+      "position": [
+        300,
+        440
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "claude-sonnet-4-6"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a9000001-0000-4000-8000-000000000005",
+      "name": "Conversation Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        460,
+        440
+      ],
+      "parameters": {
+        "contextWindowLength": 12
+      }
+    },
+    {
+      "id": "a9000001-0000-4000-8000-000000000006",
+      "name": "Tool: WF3a Sender",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        640,
+        420
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "vr0YPhmtFUK5gt1Z",
+          "mode": "id",
+          "cachedResultName": "WF3a — Outreach Sender (Resonance BD)"
+        },
+        "description": "Run the daily cold-email sender: picks new leads (email 1) and due follow-ups, generates and sends them. Returns {ok, due, sends}.",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "schema": [],
+          "matchingColumns": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      }
+    },
+    {
+      "id": "a9000001-0000-4000-8000-000000000007",
+      "name": "Tool: WF3b Reply Monitor",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        820,
+        420
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "Qyj747Q3e9rPcH3f",
+          "mode": "id",
+          "cachedResultName": "WF3b — Reply & Bounce Monitor (Resonance BD)"
+        },
+        "description": "Scan Gmail threads for replies and bounces, classify and route them (alerts, Lead_Responses, suppression). Returns {ok, threads_checked}.",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "schema": [],
+          "matchingColumns": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      }
+    },
+    {
+      "id": "a9000001-0000-4000-8000-000000000008",
+      "name": "Tool: WF3c Weekly Digest",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        1000,
+        420
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "q9DB5Kjp56X61qAl",
+          "mode": "id",
+          "cachedResultName": "WF3c — Weekly Performance Digest (Resonance BD)"
+        },
+        "description": "Produce the weekly outreach performance digest (sent/opened/replied/bounced + best subject). Returns {ok, sent, replied}.",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "schema": [],
+          "matchingColumns": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      }
+    },
+    {
+      "id": "a9000001-0000-4000-8000-000000000009",
+      "name": "Tool: WF3e Lapsed Revival",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        1180,
+        420
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "YHOeuqnPZlXAggoi",
+          "mode": "id",
+          "cachedResultName": "WF3e — Lapsed Revival (Resonance BD)"
+        },
+        "description": "Re-cycle leads that lapsed 90+ days ago: re-queue for enrichment and reset to new. Returns {ok, revived}.",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "schema": [],
+          "matchingColumns": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Chat": {
+      "main": [
+        [
+          {
+            "node": "BDE Control Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude (Anthropic)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "BDE Control Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversation Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "BDE Control Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: WF3a Sender": {
+      "ai_tool": [
+        [
+          {
+            "node": "BDE Control Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: WF3b Reply Monitor": {
+      "ai_tool": [
+        [
+          {
+            "node": "BDE Control Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: WF3c Weekly Digest": {
+      "ai_tool": [
+        [
+          {
+            "node": "BDE Control Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: WF3e Lapsed Revival": {
+      "ai_tool": [
+        [
+          {
+            "node": "BDE Control Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "errorWorkflow": "nIpYibCEJSkuvdeP"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "id": "0i5Lut2mUK31OFMV",
+  "name": "Resonance News & Lead-Signal Assistant",
+  "note": "Legacy backup pulled 2026-07-03 before folding into WF1 (TbiWCrEcAP55KZLv). 41 nodes, 3 sections: (1) Daily 10AM scheduled brief -> RSS x15 -> keyword/watchlist filter+dedupe -> skip-Gemini-on-empty IF -> Gemini Flash chainLlm + structured parser -> WhatsApp/Email/Telegram + Log Leads to Sheet; (2) WhatsApp/Telegram Q&A -> allow-list -> Gemini agent (memory last 2) + 3 HTTP fetch tools -> reply on same channel; (3) executeWorkflowTrigger callable -> Read Leads -> Only New Leads. Uses $vars: senderPhoneId,bdeNumber,telegramChatId,emailTo,emailFrom,leadsSheetId. Original errorWorkflow was legacy khzxRfY9UBUu8NWC.",
+  "nodes_reference": "Full node/connection JSON is preserved live on the instance (workflow 0i5Lut2mUK31OFMV, not deleted). This file documents provenance; the authoritative copy is the live workflow and the folded WF1 export wf1-lead-sourcing.json.",
+  "typeVersions": {
+    "scheduleTrigger": 1.3,
+    "code": 2,
+    "rssFeedRead": 1.2,
+    "if": 2.3,
+    "chainLlm": 1.9,
+    "lmChatGoogleGemini": 1.1,
+    "outputParserStructured": 1.3,
+    "whatsApp": 1.1,
+    "emailSend": 2.1,
+    "telegram": 1.2,
+    "whatsAppTrigger": 1,
+    "telegramTrigger": 1.3,
+    "set": 3.4,
+    "agent": 3.1,
+    "memoryBufferWindow": 1.4,
+    "toolHttpRequest": 1.1,
+    "filter": 2.3,
+    "googleSheets": 4.7,
+    "executeWorkflowTrigger": 1.1,
+    "noOp": 1,
+    "stickyNote": 1
+  }
+}

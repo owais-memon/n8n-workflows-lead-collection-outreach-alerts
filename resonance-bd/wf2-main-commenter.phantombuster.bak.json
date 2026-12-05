@@ -1,0 +1,979 @@
+{
+  "name": "WF2 — LinkedIn Activity Commenter (Assisted via Telegram)",
+  "nodes": [
+    {
+      "id": "22222222-2222-4222-8222-222222222001",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        100,
+        40
+      ],
+      "parameters": {
+        "content": "## WF2 — LinkedIn Activity Commenter (Assisted Mode)\n\n**Trigger:** Hourly schedule. Time-gated to 11–20 IST Mon–Sat. Holiday-aware (±2 days).\n\n**What it does:**\n- Reads Master_Leads where Signal_Score > 50\n- Fetches each lead's recent LinkedIn posts via Phantombuster\n- Filters posts 3–12 hours old\n- Runs Gemini negative-signal + engagement-bait + comment generation in one combined call (JSON mode)\n- Pushes draft comment to operator via Telegram with inline keyboard (✅ Posted / ❌ Skip / ✏️ Edit)\n- Logs to Commented_Posts with Status=drafted_awaiting_operator + Tracking_ID\n\n**Companion workflows:**\n- WF2-Callback: handles button taps from operator\n- WF2-Response-Monitor: scans posted comments for replies\n- WF2-Followup: sends DM-suggestion Telegram messages\n\n**Before activating:**\n1. Replace `<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>` and `<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>`\n2. Set env vars: WF0_BASE_URL, PHANTOMBUSTER_AGENT_ACTIVITY_EXTRACTOR, TELEGRAM_BOT_TOKEN, TELEGRAM_OPERATOR_CHAT_ID\n3. Attach Google Sheets credential\n4. Activate",
+        "width": 700,
+        "height": 380,
+        "color": 7
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222002",
+      "name": "Schedule · Hourly",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        140,
+        460
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 * * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222003",
+      "name": "Read System_Status",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        380,
+        460
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "System_Status",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222004",
+      "name": "Read Indian_Holidays",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        620,
+        460
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Indian_Holidays",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222005",
+      "name": "Master Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        860,
+        460
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const statusRows = $('Read System_Status').all().map(i => i.json);\nconst kill = statusRows.find(r => String(r.Status || '').toUpperCase() === 'STOP');\nif (kill) return [{ json: { should_proceed: false, reason: 'system_status_STOP' } }];\n\nconst now = new Date();\nconst istNow = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);\nconst istHour = istNow.getUTCHours();\nconst istDay = istNow.getUTCDay();\nif (istDay === 0) return [{ json: { should_proceed: false, reason: 'Sunday' } }];\nif (istHour < 11 || istHour >= 20) return [{ json: { should_proceed: false, reason: `Outside 11-20 IST (now=${istHour})` } }];\n\nconst holidays = $('Read Indian_Holidays').all().map(i => i.json);\nfor (const h of holidays) {\n  if (String(h.Pause_Workflows || '').toUpperCase() !== 'TRUE') continue;\n  const hd = new Date(h.Date);\n  const rd = new Date(h.Resume_Date);\n  if (isNaN(hd) || isNaN(rd)) continue;\n  const pauseStart = new Date(hd); pauseStart.setDate(pauseStart.getDate() - 2);\n  if (now >= pauseStart && now <= rd) {\n    return [{ json: { should_proceed: false, reason: `holiday_pause: ${h.Holiday_Name}` } }];\n  }\n}\n\nreturn [{ json: { should_proceed: true } }];"
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222006",
+      "name": "Proceed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1100,
+        460
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-gate-1",
+              "leftValue": "={{ $json.should_proceed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222007",
+      "name": "Skipped This Hour",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        580
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222008",
+      "name": "Read Commented_Posts (today)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1340,
+        360
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Commented_Posts",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222009",
+      "name": "Read Master_Leads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1580,
+        360
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Master_Leads",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222010",
+      "name": "Select Eligible Leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        360
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const allLeads = $('Read Master_Leads').all().map(i => i.json);\nconst commented = $('Read Commented_Posts (today)').all().map(i => i.json);\n\nconst todayISO = new Date().toISOString().slice(0, 10);\nconst todayCount = commented.filter(r => String(r.Comment_Timestamp || '').startsWith(todayISO)).length;\nconst capAdvisory = todayCount >= 50;\n\nconst skipStatuses = new Set(['cooldown_company', 'cooldown_quiet_time', 'loose_lead', 'skipped_negative_signal', 'drafted_awaiting_operator']);\nconst now = Date.now();\nconst sixtyDaysAgo = now - 60 * 24 * 3600 * 1000;\n\nconst eligible = [];\nfor (const l of allLeads) {\n  const score = parseFloat(l.Signal_Score) || 0;\n  if (score <= 50) continue;\n  if (skipStatuses.has(String(l.Touch_Status || ''))) continue;\n  if (l.Cooldown_Until) {\n    const cd = new Date(l.Cooldown_Until);\n    if (!isNaN(cd) && cd.getTime() > now) continue;\n  }\n  if (l.Last_Post_Date) {\n    const lp = new Date(l.Last_Post_Date);\n    if (!isNaN(lp) && lp.getTime() < sixtyDaysAgo) continue;\n  }\n  if (!l.LinkedIn_URL) continue;\n  eligible.push(l);\n}\n\nfor (let i = eligible.length - 1; i > 0; i--) {\n  const j = Math.floor(Math.random() * (i + 1));\n  const tmp = eligible[i]; eligible[i] = eligible[j]; eligible[j] = tmp;\n}\n\nconst out = [];\nconst limit = Math.min(eligible.length, 30);\nfor (let i = 0; i < limit; i++) {\n  out.push({ json: Object.assign({}, eligible[i], { today_comment_count: todayCount, cap_advisory: capAdvisory }) });\n}\nif (out.length === 0) {\n  out.push({ json: { no_eligible_leads: true, today_comment_count: todayCount, cap_advisory: capAdvisory } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222011",
+      "name": "Per-Lead Loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        2060,
+        360
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222012",
+      "name": "WF0 Claim · Activity",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2060,
+        620
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"phantombuster\",\n  \"estimated_units\": 1\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222013",
+      "name": "Phantombuster: Launch Activity",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2300,
+        620
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.phantombuster.com/api/v2/agents/launch",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Phantombuster-Key",
+              "value": "={{ $json.api_key }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"id\": \"{{ $env.PHANTOMBUSTER_AGENT_ACTIVITY_EXTRACTOR }}\",\n  \"argument\": {\n    \"profileUrls\": [\"{{ $('Per-Lead Loop').first().json.LinkedIn_URL }}\"],\n    \"numberOfPostsPerProfile\": 5\n  }\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222014",
+      "name": "WF0 Commit · Activity Launch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2540,
+        620
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Activity').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222015",
+      "name": "Wait Activity (90s)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2780,
+        620
+      ],
+      "parameters": {
+        "amount": 90,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222016",
+      "name": "WF0 Claim · Activity Fetch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3020,
+        620
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"phantombuster\",\n  \"estimated_units\": 0\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222017",
+      "name": "Phantombuster: Fetch Activity",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3260,
+        620
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.phantombuster.com/api/v2/agents/fetch-output?id={{ $env.PHANTOMBUSTER_AGENT_ACTIVITY_EXTRACTOR }}&mode=last",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Phantombuster-Key",
+              "value": "={{ $json.api_key }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222018",
+      "name": "WF0 Commit · Activity Fetch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3500,
+        620
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Activity Fetch').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222019",
+      "name": "Pick Qualifying Post + Dedup",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        620
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const fetchResult = $('Phantombuster: Fetch Activity').first().json;\nlet posts = [];\nif (Array.isArray(fetchResult.results)) posts = fetchResult.results;\nelse if (Array.isArray(fetchResult.data)) posts = fetchResult.data;\nelse if (fetchResult.resultObject) {\n  try { posts = JSON.parse(fetchResult.resultObject); } catch(e) {}\n}\n\nconst person = $('Per-Lead Loop').first().json;\nconst now = Date.now();\n\nconst canonicalize = (url) => {\n  try {\n    const u = new URL(String(url || ''));\n    u.search = '';\n    u.hash = '';\n    let s = u.toString();\n    if (s.endsWith('/')) s = s.slice(0, -1);\n    return s;\n  } catch(e) { return String(url || '').split('?')[0].split('#')[0]; }\n};\n\nconst qualifying = posts.filter(p => {\n  const t = new Date(p.timestamp || p.date || p.publishedAt || 0).getTime();\n  if (!t) return false;\n  const ageHours = (now - t) / (1000 * 60 * 60);\n  return ageHours >= 3 && ageHours <= 12;\n});\n\nif (qualifying.length === 0) {\n  return [{ json: { ...person, skip_lead: true, reason: 'no_qualifying_posts' } }];\n}\n\nqualifying.sort((a, b) => (parseInt(b.engagement || b.likes || 0) || 0) - (parseInt(a.engagement || a.likes || 0) || 0));\nconst best = qualifying[0];\nconst canonical = canonicalize(best.url || best.postUrl);\n\nconst commented = $('Read Commented_Posts (today)').all().map(i => i.json);\nconst already = commented.some(r => canonicalize(r.Post_URL) === canonical);\nif (already) {\n  return [{ json: { ...person, skip_lead: true, reason: 'already_commented' } }];\n}\n\nlet postType = 'text';\nif (best.media && best.media.type === 'video') postType = 'video';\nelse if (best.media && best.media.type === 'image') postType = 'image';\nelse if (best.sharedArticle || best.shared_article) postType = 'article_share';\n\nreturn [{\n  json: {\n    ...person,\n    skip_lead: false,\n    post_url: canonical,\n    post_text: best.text || best.content || '',\n    post_type: postType,\n    post_id: best.postId || best.id || '',\n    post_engagement: parseInt(best.engagement || best.likes || 0) || 0,\n    post_timestamp: best.timestamp || best.date || '',\n    post_media_url: (best.media && best.media.url) || (best.image && best.image.url) || ''\n  }\n}];"
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222020",
+      "name": "Should Comment?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3980,
+        620
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-skip-1",
+              "leftValue": "={{ $json.skip_lead }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222021",
+      "name": "WF0 Claim · Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4220,
+        540
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"service_name\": \"gemini\",\n  \"estimated_units\": 1\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222022",
+      "name": "Gemini: Combined Check + Comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4460,
+        540
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={{ $json.api_key }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{\n    \"parts\": [{\n      \"text\": \"You are a BD person at Resonance Digital, a Mumbai VFX/CG/AI studio. You're evaluating a LinkedIn post from someone you'd like to build a relationship with.\\n\\nAUTHOR: {{ $('Pick Qualifying Post + Dedup').first().json.Person_Name }}, {{ $('Pick Qualifying Post + Dedup').first().json.Designation }} at {{ $('Pick Qualifying Post + Dedup').first().json.Company_Name }}\\nPOST TYPE: {{ $('Pick Qualifying Post + Dedup').first().json.post_type }}\\nPOST TEXT: {{ JSON.stringify($('Pick Qualifying Post + Dedup').first().json.post_text) }}\\n\\nReturn JSON with these fields:\\n\\n1. classification: ONE of 'SUBSTANTIVE' / 'ENGAGEMENT_BAIT' / 'JOB_ANNOUNCEMENT' / 'NEGATIVE_SIGNAL'\\n   - SUBSTANTIVE: project announcement, opinion with substance, behind-the-scenes, industry insight\\n   - ENGAGEMENT_BAIT: 'agree?' prompts, generic motivational quotes, listicle hooks, polls with no substance\\n   - JOB_ANNOUNCEMENT: 'I'm joining...', 'excited to share my new role'\\n   - NEGATIVE_SIGNAL: complaining about bad vendors, AI slop comments, cold outreach, being swamped\\n\\n2. comment: ONLY if classification is SUBSTANTIVE. Otherwise empty string.\\n   - 12-25 words. Reference ONE specific thing from the post.\\n   - Add a small thought or specific question, not just agreement.\\n   - Sounds like an Indian advertising peer. Natural Indian English. 'solid', 'lovely', 'really', 'honestly', 'ya' are fine.\\n   - Does NOT mention Resonance, VFX, CG, services.\\n   - Does NOT use em-dashes. Use commas or periods.\\n   - Does NOT start with: 'Such a...', 'This is...', 'Love how...', 'Great...'\\n   - BANNED WORDS: stunning, amazing, loved, incredible, phenomenal, great work, great share, thanks for sharing, well said, fantastic, brilliant work, masterpiece\\n   - POSITIVE EXAMPLES:\\n     * 'the bit about regional crews being underused tracks. happening more in tier-2 markets too from what i hear.'\\n     * 'agreed on the brief problem. half our calls go on de-ambiguating what the client actually wants.'\\n     * 'third post this month about AI tools in pre-pro. feels like the dam is breaking.'\\n\\n3. specific_detail: short phrase identifying what the comment references (for logging)\"\n    }]\n  }],\n  \"generationConfig\": {\n    \"temperature\": 0.85,\n    \"maxOutputTokens\": 400,\n    \"responseMimeType\": \"application/json\",\n    \"responseSchema\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"classification\": { \"type\": \"string\", \"enum\": [\"SUBSTANTIVE\", \"ENGAGEMENT_BAIT\", \"JOB_ANNOUNCEMENT\", \"NEGATIVE_SIGNAL\"] },\n        \"comment\": { \"type\": \"string\" },\n        \"specific_detail\": { \"type\": \"string\" }\n      },\n      \"required\": [\"classification\", \"comment\", \"specific_detail\"]\n    }\n  }\n}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222023",
+      "name": "WF0 Commit · Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4700,
+        540
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WF0_BASE_URL }}/webhook/credential-router/commit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"txn_id\": \"{{ $('WF0 Claim · Gemini').first().json.txn_id }}\"\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222024",
+      "name": "Parse + Quality Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4940,
+        540
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const data = $('Pick Qualifying Post + Dedup').first().json;\nconst gem = $('Gemini: Combined Check + Comment').first().json || {};\nconst raw = gem.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet parsed = { classification: 'NEGATIVE_SIGNAL', comment: '', specific_detail: '' };\ntry { parsed = JSON.parse(raw); } catch(e) {}\n\nif (parsed.classification !== 'SUBSTANTIVE') {\n  return [{ json: { ...data, post_action: 'skip', skip_status: parsed.classification === 'NEGATIVE_SIGNAL' ? 'skipped_negative_signal' : 'skipped_low_quality', classification: parsed.classification } }];\n}\n\nconst comment = String(parsed.comment || '').trim();\nconst lower = comment.toLowerCase();\nconst bannedWords = ['stunning', 'amazing', 'loved', 'incredible', 'phenomenal', 'great work', 'great share', 'thanks for sharing', 'well said', 'fantastic', 'brilliant work', 'masterpiece'];\nconst bannedStarts = ['such a', 'this is', 'love how', 'great '];\n\nconst hasBanned = bannedWords.some(w => lower.includes(w));\nconst hasBannedStart = bannedStarts.some(s => lower.startsWith(s));\nconst hasEmDash = comment.includes('—') || comment.includes('--');\nconst wordCount = comment.split(/\\s+/).filter(Boolean).length;\nconst tooLong = wordCount > 25;\nconst tooShort = wordCount < 8;\n\nif (hasBanned || hasBannedStart || hasEmDash || tooLong || tooShort) {\n  return [{ json: { ...data, post_action: 'skip', skip_status: 'skipped_low_quality', classification: 'SUBSTANTIVE', failed_quality: true, failed_reason: { hasBanned, hasBannedStart, hasEmDash, tooLong, tooShort, wordCount } } }];\n}\n\nconst trackingId = `trk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;\n\nreturn [{ json: { ...data, post_action: 'send', comment_final: comment, classification: 'SUBSTANTIVE', specific_detail: parsed.specific_detail || '', tracking_id: trackingId } }];"
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222025",
+      "name": "Quality Passed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        5180,
+        540
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-q-1",
+              "leftValue": "={{ $json.post_action }}",
+              "rightValue": "send",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222026",
+      "name": "Telegram · Send Draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        5420,
+        460
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": \"{{ $env.TELEGRAM_OPERATOR_CHAT_ID }}\",\n  \"parse_mode\": \"HTML\",\n  \"text\": \"💬 <b>Comment ready to post</b>\\n\\n<b>Person:</b> {{ $json.Person_Name }}, {{ $json.Designation }} @ {{ $json.Company_Name }}\\n<b>Signal score:</b> {{ $json.Signal_Score }}\\n<b>Post:</b> <a href='{{ $json.post_url }}'>view post</a>\\n<b>Re:</b> {{ $json.specific_detail }}\\n\\n<b>Draft comment:</b>\\n<code>{{ $json.comment_final }}</code>\\n\\nTap below after pasting on LinkedIn.\\nRef: <code>{{ $json.tracking_id }}</code>{{ $json.cap_advisory ? '\\n\\n⚠️ Daily cap of 50 reached (' + $json.today_comment_count + ' so far)' : '' }}\",\n  \"reply_markup\": {\n    \"inline_keyboard\": [[\n      { \"text\": \"✅ Posted\", \"callback_data\": \"posted:{{ $json.tracking_id }}\" },\n      { \"text\": \"❌ Skip\", \"callback_data\": \"skip:{{ $json.tracking_id }}\" },\n      { \"text\": \"✏️ Edit\", \"callback_data\": \"edit:{{ $json.tracking_id }}\" }\n    ]]\n  }\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222027",
+      "name": "Log Drafted Comment",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        5660,
+        460
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Commented_Posts",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Person_Name": "={{ $('Parse + Quality Check').first().json.Person_Name }}",
+            "Company": "={{ $('Parse + Quality Check').first().json.Company_Name }}",
+            "Person_LinkedIn_URL": "={{ $('Parse + Quality Check').first().json.LinkedIn_URL }}",
+            "Post_URL": "={{ $('Parse + Quality Check').first().json.post_url }}",
+            "Post_Type": "={{ $('Parse + Quality Check').first().json.post_type }}",
+            "Post_Summary": "={{ String($('Parse + Quality Check').first().json.post_text || '').slice(0, 200) }}",
+            "Comment_Posted": "={{ $('Parse + Quality Check').first().json.comment_final }}",
+            "Comment_Timestamp": "",
+            "Status": "drafted_awaiting_operator",
+            "Source_Workflow": "WF2",
+            "Tracking_ID": "={{ $('Parse + Quality Check').first().json.tracking_id }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222028",
+      "name": "Log Skipped Comment",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        5420,
+        700
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "<<PASTE_CONSOLIDATED_CRM_WORKBOOK_ID>>",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Commented_Posts",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Person_Name": "={{ $json.Person_Name }}",
+            "Company": "={{ $json.Company_Name }}",
+            "Person_LinkedIn_URL": "={{ $json.LinkedIn_URL }}",
+            "Post_URL": "={{ $json.post_url || '' }}",
+            "Post_Type": "={{ $json.post_type || '' }}",
+            "Post_Summary": "={{ String($json.post_text || '').slice(0, 200) }}",
+            "Comment_Posted": "",
+            "Comment_Timestamp": "={{ new Date().toISOString() }}",
+            "Status": "={{ $json.skip_status || 'no_post' }}",
+            "Source_Workflow": "WF2",
+            "Tracking_ID": ""
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Schedule · Hourly": {
+      "main": [
+        [
+          {
+            "node": "Read System_Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read System_Status": {
+      "main": [
+        [
+          {
+            "node": "Read Indian_Holidays",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Indian_Holidays": {
+      "main": [
+        [
+          {
+            "node": "Master Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Master Gate": {
+      "main": [
+        [
+          {
+            "node": "Proceed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Proceed?": {
+      "main": [
+        [
+          {
+            "node": "Read Commented_Posts (today)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skipped This Hour",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Commented_Posts (today)": {
+      "main": [
+        [
+          {
+            "node": "Read Master_Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Master_Leads": {
+      "main": [
+        [
+          {
+            "node": "Select Eligible Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Eligible Leads": {
+      "main": [
+        [
+          {
+            "node": "Per-Lead Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Per-Lead Loop": {
+      "main": [
+        [],
+        [
+          {
+            "node": "WF0 Claim · Activity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Activity": {
+      "main": [
+        [
+          {
+            "node": "Phantombuster: Launch Activity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Phantombuster: Launch Activity": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Activity Launch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Activity Launch": {
+      "main": [
+        [
+          {
+            "node": "Wait Activity (90s)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Activity (90s)": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Activity Fetch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Activity Fetch": {
+      "main": [
+        [
+          {
+            "node": "Phantombuster: Fetch Activity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Phantombuster: Fetch Activity": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Activity Fetch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Activity Fetch": {
+      "main": [
+        [
+          {
+            "node": "Pick Qualifying Post + Dedup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Qualifying Post + Dedup": {
+      "main": [
+        [
+          {
+            "node": "Should Comment?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Comment?": {
+      "main": [
+        [
+          {
+            "node": "WF0 Claim · Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Per-Lead Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Claim · Gemini": {
+      "main": [
+        [
+          {
+            "node": "Gemini: Combined Check + Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: Combined Check + Comment": {
+      "main": [
+        [
+          {
+            "node": "WF0 Commit · Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WF0 Commit · Gemini": {
+      "main": [
+        [
+          {
+            "node": "Parse + Quality Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse + Quality Check": {
+      "main": [
+        [
+          {
+            "node": "Quality Passed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quality Passed?": {
+      "main": [
+        [
+          {
+            "node": "Telegram · Send Draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Skipped Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram · Send Draft": {
+      "main": [
+        [
+          {
+            "node": "Log Drafted Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Drafted Comment": {
+      "main": [
+        [
+          {
+            "node": "Per-Lead Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Skipped Comment": {
+      "main": [
+        [
+          {
+            "node": "Per-Lead Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "executionTimeout": 1800
+  }
+}
